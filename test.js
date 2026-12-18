@@ -9,7 +9,17 @@ test('Cairo DST',()=>{
  assert.equal(cairoTime('2026-07-19T10:00'),'2026-07-19T07:00:00.000Z')
 })
 
-import {complete,historyOf} from './lib/cloud.js'
+import {complete,historyOf,routes} from './lib/cloud.js'
+import {readKey} from './public/key-format.js'
+test('Gemini auth keys survive copy and paste on team and personal paths',()=>{
+ const key='AQ.'+'x'.repeat(100)+'-Y_z'
+ assert.equal(readKey('gemini','\u200f GEMINI_API_KEY="'+key+'" '),key)
+ assert.deepEqual(routes({personal:{gemini:key}}),[['gemini',key]])
+ assert.throws(()=>readKey('groq',key),/Groq/)
+ assert.throws(()=>readKey('gemini','gsk_'+'x'.repeat(30)),/Groq/)
+ assert.throws(()=>readKey('gemini','AQ....masked'),/ناقص/)
+ assert.throws(()=>readKey('gemini',key+'\nmore'),/مسافات/)
+})
 import {ai} from './lib/crm.js'
 test('team Gemini first, Groq on quota, both down request personal key, no secrets in prompts',async t=>{
  const orig=global.fetch,env={...process.env}
@@ -105,7 +115,7 @@ test('encrypted team keys work immediately, validate before replacement and neve
  if(opts.method==='DELETE'){rows.delete('gemini');return [{provider:'gemini'}]}
  return [...rows.values()]
  }
- const save={action:'saveTeamKey',provider:'gemini',key:'sample'+'x'.repeat(30)}
+ const save={action:'saveTeamKey',provider:'gemini',key:'AQ.'+'x'.repeat(90)}
  const ok=()=>Response.json({candidates:[{content:{parts:[{text:JSON.stringify({answer:'ok'})}]}}]})
  try{
  global.fetch=async()=>ok()

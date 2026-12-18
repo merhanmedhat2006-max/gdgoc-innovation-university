@@ -1,3 +1,4 @@
+import {readKey} from './key-format.js'
 import {today,group,questions,cairoTime,normalize} from './core.js'
 import {preview} from './demo.js'
 const $=s=>document.querySelector(s),root=$('#root'),panel=$('#panel')
@@ -70,7 +71,7 @@ function keyBox(){
  return `<section id="keyBox" hidden><p role="alert">Gemini وGroq مش متاحين دلوقتي. دخّل مفتاحك عشان تكمّل، أو استخدم المساعد المحلي.</p>
  <details id="keyForm"><summary style="cursor:pointer"><strong>＋ إدخال مفتاح API شخصي</strong></summary>
  <label>الخدمة<select id="provider"><option value="gemini">Gemini</option><option value="groq">Groq</option></select></label>
- <label>مفتاحك الشخصي<input type="password" dir="ltr" id="apiKey" maxlength="256" autocomplete="off" spellcheck="false"></label>
+ <label>مفتاحك الشخصي<input type="password" dir="ltr" id="apiKey" maxlength="1024" autocomplete="off" spellcheck="false"></label>
  <small>استخدم حساب مجاني من غير فوترة. المفتاح بيمر بسيرفر الموقع للخدمة المختارة عند الحاجة فقط. بيفضل في ذاكرة الصفحة لحد التحديث أو الخروج. الاختبار بيستخدم طلب واحد.</small>
  <div class="bar">${btn('useKey','اختبار واستخدام المفتاح','','primary')}<a target="_blank" rel="noreferrer" href="https://aistudio.google.com/api-keys">Gemini</a><a target="_blank" rel="noreferrer" href="https://console.groq.com/keys">Groq</a></div></details></section>`
 }
@@ -337,7 +338,7 @@ function teamKeyControls(){
  ${['gemini','groq'].map(p=>`<article>
  <div class="bar"><strong>${service(p)}</strong><small id="status-${p}">${teamAI().includes(p)?'مضاف للفريق':'غير مضاف'}</small>
  <a target="_blank" rel="noreferrer" href="${p==='gemini'?'https://aistudio.google.com/api-keys':'https://console.groq.com/keys'}">إنشاء مفتاح</a></div>
- <label>مفتاح ${service(p)} للفريق<input dir="ltr" type="password" id="team-${p}" autocomplete="off" spellcheck="false" maxlength="256" placeholder="API Key"></label>
+ <label>مفتاح ${service(p)} للفريق<input dir="ltr" type="password" id="team-${p}" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="API Key"></label>
  <div class="bar">${btn('saveTeamKey','اختبار وحفظ للفريق',p,'primary')}<span id="remove-${p}">${teamAI().includes(p)?btn('removeTeamKey','إزالة',p):''}</span></div>
  <small role="status" id="result-${p}"></small></article>`).join('')}
  <small>الحفظ بيستبدل مفتاح الخدمة دي بس. المفتاح المحفوظ مش بيظهر تاني. الإزالة بتوقف استخدامه هنا فقط.</small>`
@@ -355,7 +356,7 @@ async function click(a,v,button){
  }
  if((a==='saveTeamKey'||a==='removeTeamKey')&&user.admin&&canUseKey()){
  const input=$('#team-'+v),out=$('#result-'+v),remove=a==='removeTeamKey'
- const key=input.value.trim()
+ const key=remove?'':readKey(v,input.value)
  if(!remove&&!key)throw Error('دخّلي مفتاح '+service(v))
  if((remove||teamAI().includes(v))&&!confirm((remove?'إزالة':'استبدال')+' مفتاح '+service(v)+' للفريق كله؟'))return
  input.value='';input.disabled=true
@@ -372,9 +373,8 @@ async function click(a,v,button){
  return
  }
  if(a==='useKey'&&canUseKey()){
- const field=$('#apiKey'),p=$('#provider').value,key=field.value.trim()
+ const field=$('#apiKey'),p=$('#provider').value,key=readKey(p,field.value)
  field.value=''
- if(!/^[A-Za-z0-9_-]{20,256}$/.test(key)||key.startsWith('gsk_')!==(p==='groq'))throw Error('راجعي المفتاح والخدمة المختارة')
  button.textContent='بنجرب المفتاح…'
  const candidate={[p]:key}
  try{
