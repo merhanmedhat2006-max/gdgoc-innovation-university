@@ -30,9 +30,9 @@ async function speak(text,clip=responseClip(text)){
  if(!spoken||!text)return
  silence()
  const version=voiceVersion
- if(user?.ai&&user.tts){
+ if(user?.tts||personal?.gemini){
  try{
- const {audio}=await api('speak',{text:text.slice(0,500)})
+ const {audio}=await cloud('speak',{text:text.slice(0,500)})
  if(version!==voiceVersion)return
  currentAudio=new Audio('data:audio/wav;base64,'+audio)
  await currentAudio.play()
@@ -42,6 +42,7 @@ async function speak(text,clip=responseClip(text)){
  toast('صوت Gemini مش متاح، هجرب صوت الجهاز')
  }
  }
+ if($('#answer')&&window.speechSynthesis&&speechSynthesis.getVoices().some(v=>v.lang.startsWith('ar')))return browserSpeech(text)
  try{
  bank??=await (await fetch('/voice.json')).json()
  if(version!==voiceVersion)return
@@ -60,7 +61,40 @@ function browserSpeech(text){
  msg.onerror=e=>{if(!['canceled','interrupted'].includes(e.error))toast('الصوت مش متاح على الجهاز ده')}
  speechSynthesis.speak(msg)
 }
-let chat=[]
+let chat=[],personal=null
+const service=p=>p==='gemini'?'Gemini':'Groq'
+const teamAI=()=>user?.providers||[]
+const hasAI=()=>!!(user?.ai||personal)
+const canUseKey=()=>!demo&&!user?.local
+function keyBox(){
+ return `<section id="keyBox" hidden><p role="alert">Gemini وGroq مش متاحين دلوقتي. دخّل مفتاحك عشان تكمّل، أو استخدم المساعد المحلي.</p>
+ <details id="keyForm"><summary style="cursor:pointer"><strong>＋ إدخال مفتاح API شخصي</strong></summary>
+ <label>الخدمة<select id="provider"><option value="gemini">Gemini</option><option value="groq">Groq</option></select></label>
+ <label>مفتاحك الشخصي<input type="password" dir="ltr" id="apiKey" maxlength="256" autocomplete="off" spellcheck="false"></label>
+ <small>استخدم حساب مجاني من غير فوترة. المفتاح بيمر بسيرفر الموقع للخدمة المختارة عند الحاجة فقط. بيفضل في ذاكرة الصفحة لحد التحديث أو الخروج. الاختبار بيستخدم طلب واحد.</small>
+ <div class="bar">${btn('useKey','اختبار واستخدام المفتاح','','primary')}<a target="_blank" rel="noreferrer" href="https://aistudio.google.com/api-keys">Gemini</a><a target="_blank" rel="noreferrer" href="https://console.groq.com/keys">Groq</a></div></details></section>`
+}
+function needKey(){
+ const box=$('#keyBox')
+ if(box){box.hidden=false;box.scrollIntoView({block:'nearest'})}
+}
+async function cloud(action,body){
+ const rev=revision
+ if(user?.ai){
+ try{
+ const response=await api(action,body)
+ if(action!=='speak'&&$('#keyBox'))$('#keyBox').hidden=true
+ return response
+ }
+ catch(e){if(!e.unavailable||rev!==revision)throw e}
+ }
+ if(personal&&rev===revision){
+ try{return await api(action,{...body,personal})}
+ catch(e){if(!e.unavailable||rev!==revision)throw e}
+ }
+ if(action!=='speak')needKey()
+ throw Error('الخدمتين مش متاحين حاليًا')
+}
 let user,data,demo=false,page='home',event='',filter='all',query='',timer,recording,busy=false,revision=0
 const paths={home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',org:'M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3M8 12h3M8 16h3',pipe:'M3 4h18v16H3z M9 4v16M15 4v16',tasks:'M5 17h14l-1-3V9a6 6 0 0 0-12 0v5z M10 21h4',team:'M15 21v-2a6 5 0 0 0-12 0v2 M13 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M17 4q6 3 0 7 M17 15q5 1 4 6',mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 10a7 7 0 0 0 14 0 M12 17v5 M9 22h6',ask:'M10 3l2.5 7L20 13l-7.5 2.5L10 23l-2.5-7.5L1 13l6.5-3z M19 2v6 M16 5h6',sync:'M20 9a8 8 0 1 0 0 7M20 3v6h-6',add:'M12 4v16M4 12h16'}
 const icon=k=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`
@@ -74,10 +108,10 @@ async function api(action,b={}){
  const auth=sessionStorage.getItem('desktop')
  const r=await fetch('/api/team',{method:'POST',headers:{...(auth?{Authorization:'Bearer '+auth}:{}),'Content-Type':'application/json','X-Relay':'1'},body:JSON.stringify({...b,action})})
  const x=await r.json()
- if(!r.ok){if((r.status===401||r.status===403&&!['parse','audio','ask','speak'].includes(action))&&user){clear();login()}throw Error(x.error)}
+ if(!r.ok){if((r.status===401||r.status===403&&!['parse','audio','ask','speak'].includes(action))&&user){clear();login()}throw Object.assign(Error(x.error),{unavailable:x.unavailable})}
  return x
 }
-function clear(){kind="";spoken=true;silence();chat=[];revision++;panel.close();user=data=null;event=query='';filter='all';page='home';demo=false;$('#toast').textContent=''}
+function clear(){personal=null;kind="";spoken=true;silence();chat=[];revision++;panel.close();user=data=null;event=query='';filter='all';page='home';demo=false;$('#toast').textContent=''}
 function login(sign=false,desktopExpired=false){
  if(desktopExpired){
  root.innerHTML='<article class="wait">'+brand+'<h2>دي جلسة الجهاز المحلي</h2><a href="http://127.0.0.1:4180/">افتحي تسجيل دخول الفريق وطلب العضوية</a></article>'
@@ -90,6 +124,7 @@ async function start(){
  const rev=revision
  const me=await api('me')
  if(rev!==revision)return
+ if(user&&user.id!==me.id){personal=null;chat=[]}
  user=me
  if(user.status!=='approved'){root.innerHTML=`<article class="wait">${brand}<h2>${user.status==='pending'?'طلبك في انتظار موافقة الإدارة':'الحساب غير متاح'}</h2>${btn('sync','تحقق من الحالة')}${btn('logout','خروج')}</article>`;return}
  root.innerHTML='<article class="wait">بنحمّل بيانات الفريق…</article>'
@@ -120,13 +155,13 @@ function dealForm(){
  const refresh=()=>{$('#newStage').innerHTML=data.pipes.find(p=>p.id===$('#newPipe').value)?.steps.map(s=>opt(s.id,s.label)).join('')||''}
  $('#newType').value=kind;$('#newPipe').onchange=refresh;refresh()
 }
-function chatLog(){return chat.map(m=>'<div class="bubble '+m.role+'">'+esc(m.text)+'</div>').join('')}
+function chatLog(){return chat.map(m=>'<div class="bubble '+m.role+'">'+(m.source?'<small>'+esc(m.source)+'</small>':'')+esc(m.text)+'</div>').join('')}
 function render(){
  const ds=scope(),count=tasks(ds).filter(due).length
  root.innerHTML=`<div class="shell"><aside>${brand}<nav>${Object.entries(pages).filter(([k])=>k!=='team'||user.admin).map(([k,v])=>btn(k,v,'',page===k?'active':'')).join('')}</nav><footer>${initials(user.name)}<div>${esc(user.name)}<small>${user.admin?'إدارة الفريق':'عضو'}</small></div>${btn('logout','خروج')}</footer></aside><section class="main">
  <div class="compactBrand">${brand}</div><header><div><small class="syncState">${demo?'وضع تجريبي • غير متصل بـ HubSpot':data.error?'الاتصال غير متاح':'آخر مزامنة مع HubSpot • '+fmt(new Date())}</small><h1>${pages[page]}</h1></div><div class="bar"><select id="event" aria-label="الفعالية">${opt('','كل الفعاليات',event)}${eventNames().map(x=>opt(x,x,event)).join('')}</select>${btn('sync','تحديث')}${btn('tasks',String(count),'','bell')}${btn('logout','خروج','','mobile')}</div></header>
- ${!data.error&&page!=='team'?`<div class="bar actions">${btn('createDeal',icon('add')+' إضافة ديل','','primary')}${btn('eventForm','＋ إضافة إيفنت','','soft')}${btn('ask','شات الفريق')}<small>${user.ai?'Gemini مفعّل':'مساعد مصري على جهازك'}</small></div>`:''}
- ${!demo&&!user.local?'<div class="bar actions">'+btn('inbox',user.admin?'مراجعة التعديلات':'طلباتي المعلقة','','soft')+(user.admin?btn('password','تعيين كلمة المرور'):'')+'</div>':''}
+ ${!data.error&&page!=='team'?`<div class="bar actions">${btn('createDeal',icon('add')+' إضافة ديل','','primary')}${btn('eventForm','＋ إضافة إيفنت','','soft')}${btn('ask','شات الفريق')}<small>${teamAI().map(service).join(' ← ')||(personal?'مفتاح شخصي':'مساعد مصري على جهازك')}</small></div>`:''}
+ ${!demo&&!user.local?'<div class="bar actions">'+btn('inbox',user.admin?'مراجعة التعديلات':'طلباتي المعلقة','','soft')+btn('aiSettings','إعدادات الذكاء الاصطناعي')+(user.admin?btn('password','تعيين كلمة المرور'):'')+'</div>':''}
  ${data.error?'<article>'+esc(data.error)+'</article>':''}
  ${page==='home'?`<section class="hero"><div><small>مساعد الفريق ✦</small><h2>إيه اللي حصل النهارده؟</h2><p>سجّل نتيجة المكالمة أو اسأل عن المتابعات الجاية.</p><div class="bar">${btn('mic','تسجيل تحديث','','lime')}${btn('ask','افتح الشات','','glass')}</div></div><div class="sound">${Array.from({length:33},(_,i)=>'<b style="height:'+Math.round(12+Math.abs(Math.sin(i*.55))*Math.sin(Math.PI*i/33)*95)+'px"></b>').join('')}</div></section>
  <div class='bar categories'>${Object.entries(kinds).map(([k,label])=>btn('kind',label+' · '+byEvent().filter(d=>!k||category(d)===k).length,k,kind===k?'primary':'soft')).join('')}</div><section class="stats">${['all','new','contacted','closed','due'].map(k=>btn('filter',`<small>${groups[k]}</small><strong>${ds.filter(d=>fits(d,k)).length}</strong>`,k,filter===k?'chosen':'')).join('')}</section>`:''}
@@ -178,7 +213,8 @@ function editor(id='',ask=false){
  ${ask?'<div class="bar">'+['أنا كلمت مين النهارده؟','مين لسه؟','إيه المتابعات؟'].map(q=>btn('quick',q,q,'soft')).join('')+'</div>':''}
  <textarea id="text" maxlength="4000" placeholder="${ask?'اسألي عن الفريق أو الصفقات…':'كلمت '+esc(ds[0]?.people[0]||'الشركة')+' وبعت العرض وعايز أتابع بكرة الساعة ١٠ الصبح'}"></textarea>
  <div class="bar">${demo&&!ask?btn('testModels','اختبار الموديلات'):''}${btn('speech',spoken?'إيقاف الرد الصوتي':'تشغيل الرد الصوتي')}${btn('voice',icon('mic')+' تسجيل صوتي') }${ask?btn('answer','اسأل','','primary'):btn('parse','فهم التحديث','','soft')}</div>
- <small>${user.ai&&user.privateAudio?'Gemini بيستقبل التسجيل ونص الرد والتفاصيل اللازمة للتحليل. الحفظ بعد تأكيدك فقط.':'التفريغ بـ Whisper على جهازك. راجعي الاسم والميعاد قبل إرسال الطلب.'}</small>
+ <small>${hasAI()?'Gemini أولًا ثم Groq عند التعطّل. التسجيل والسؤال وآخر ٨ رسائل والتفاصيل اللازمة بتوصل للخدمة المستخدمة. الحفظ بعد موافقة الإدارة.':'التفريغ بـ Whisper على جهازك. راجعي الاسم والميعاد قبل إرسال الطلب.'}</small>
+ ${canUseKey()?keyBox():''}
  ${ask?'<article class="text" id="answer">'+chatLog()+'</article>':`<label>الصفقة<select id="deal">${opt('','اختاري الصفقة',id)}${ds.map(d=>opt(d.id,d.name+' • '+d.event,id)).join('')}</select></label><label>المرحلة بعد التواصل<select id="stage"></select></label><label>متابعة اختيارية<input id="due" type="datetime-local"></label>${btn('save',demo?'حفظ تجريبي':'إرسال للمراجعة','','primary')}`}`)
  if(!ask){$('#deal').onchange=()=>steps();steps()}
 }
@@ -191,15 +227,29 @@ async function understand(ask){
  if(!text)throw Error('اكتبي أو سجلي الأول')
  if(ask){
  let quick=questions(text,scope(),user.id)
- if(!quick&&available('e5')){
+ if(!hasAI()&&!quick&&!canUseKey()&&available('e5')){
  const intent=await infer('e5',text).catch(()=>'none')
  const report={tasks:'المتابعات',remaining:'مين لسه',today:'أنا كلمت مين النهارده'}[intent]
  if(report)quick=questions(report,scope(),user.id)
  }
- const simple=/^(انا كلمت مين النهارده|مين لسه|ايه المتابعات|الفريق كلم مين النهارده)[؟?]?$/i.test(normalize(text))
- const answer=quick&&(simple||!user.ai)?quick:!user.ai?'اسألي عن تواصل النهارده أو المتابعات أو مين لسه.':(await api('ask',{text,event,kind})).answer
- if(input===$('#text')&&panel.open){
- speak(answer);chat.push({role:'human',text},{role:'bot',text:answer||'محتاج تفاصيل أكتر'})
+ let answer=quick,source=''
+ if(hasAI()){
+ try{
+ const response=await cloud('ask',{text,event,kind,history:chat.slice(-8)})
+ answer=response.answer;source=service(response.provider)
+ }catch(e){if(!$('#keyBox')||$('#keyBox').hidden)throw e}
+ }else if(canUseKey())needKey()
+ if(!source&&canUseKey()){
+ if(answer&&input===$('#text')&&panel.open){
+ chat.push({role:'human',text},{role:'bot',source:'محلي',text:answer})
+ $('#answer').innerHTML=chatLog()
+ }
+ return
+ }
+ answer||='اسألي عن تواصل النهارده أو المتابعات أو مين لسه.'
+ if(!source)source='محلي'
+  if(input===$('#text')&&panel.open){
+ speak(answer);chat.push({role:'human',text},{role:'bot',source,text:answer})
  chat=chat.slice(-30);$('#answer').innerHTML=chatLog();input.value='';$('#answer').scrollTop=$('#answer').scrollHeight
  }
  return
@@ -207,17 +257,18 @@ async function understand(ask){
  const selected=$('#deal'),chosen=selected.value
  const local=draft(text,scope(),chosen)
  let result=local,warning=''
- if(!user.ai&&local.id&&!local.stage&&available('e5')&&localIntent(text).intent==='none'&&!/مش|ما |مفيش|رفض|محدش|لسه|متغيرش|مردوش|ش |الغي|بكره|هكلم|هبعت/.test(clean(text))){
+ if(!hasAI()&&local.id&&!local.stage&&available('e5')&&localIntent(text).intent==='none'&&!/مش|ما |مفيش|رفض|محدش|لسه|متغيرش|مردوش|ش |الغي|بكره|هكلم|هبعت/.test(clean(text))){
  try{
  const guess=await infer('e5',text)
  if((guess==='proposal'&&/بعت|ارسل|sent/.test(clean(text)))||(guess==='contacted'&&/تليفون|رنّ?يت|مكالمه|ناقشت|قابلت|call/.test(clean(text))))result={...local,stage:stageFor(scope().find(d=>d.id===local.id),guess)}
  }catch{warning='استخدمت القواعد المحلية. '}
  }
- if(user.ai){
+ if(!hasAI()&&canUseKey())needKey()
+ if(hasAI()){
  try{
- const remote=await api('parse',{text,event,chosen,kind})
+ const remote=await cloud('parse',{text,event,chosen,kind})
  if(remote.id&&(!local.id||remote.id===local.id))result={...remote,due:local.due||remote.due}
- }catch{warning='Gemini مش متاح، استخدمت التحليل المحلي. '}
+ }catch{warning='استخدمت التحليل المحلي. '}
  }
  if(input!==$('#text')||input.value.trim()!==text||selected.value!==chosen)return
  const deal=scope().find(d=>d.id===result.id)
@@ -239,8 +290,9 @@ async function voice(button){
  input.value=(input.value+' '+text).trim()
  try{await understand(!!$('#answer'))}catch(e){toast(e.message)}
  }
- if(!user.ai&&!available('whisper'))throw Error('استني لحد ما تحميل الصوت يخلص أو اكتبي التحديث')
- if((available('whisper')||user.ai&&user.privateAudio)&&navigator.mediaDevices&&window.MediaRecorder){
+ if(!hasAI()&&canUseKey())needKey()
+ if(!hasAI()&&!available('whisper'))throw Error('استني لحد ما تحميل الصوت يخلص أو اكتبي التحديث')
+ if((available('whisper')||hasAI())&&navigator.mediaDevices&&window.MediaRecorder){
  const stream=await navigator.mediaDevices.getUserMedia({audio:true})
  const release=()=>stream.getTracks().forEach(t=>t.stop())
  if(input!==$('#text')||!panel.open){release();return}
@@ -252,10 +304,13 @@ async function voice(button){
  if(!panel.open||input!==$('#text'))return
  try{
  const blob=new Blob(parts,{type:rec.mimeType})
- if(available('whisper')){await finish(await transcribe(blob));return}
+ if(!hasAI()&&available('whisper')){await finish(await transcribe(blob));return}
  const reader=new FileReader()
  const base64=await new Promise((ok,no)=>{reader.onload=()=>ok(reader.result.split(',')[1]);reader.onerror=no;reader.readAsDataURL(blob)})
- const r=await api('audio',{data:base64,mime:rec.mimeType.split(';')[0]})
+ const r=await cloud('audio',{data:base64,mime:rec.mimeType.split(';')[0]}).catch(async e=>{
+ if(!available('whisper')||input!==$('#text'))throw e
+ return {text:await transcribe(blob)}
+ })
  await finish(r.text)
  }catch(e){button.textContent='تسجيل صوتي';toast(e.message)}finally{button.disabled=false}
  }
@@ -273,6 +328,32 @@ async function voice(button){
 panel.onclose=()=>{silence();recording?.stop();recording=null;panel.innerHTML=''}
 async function click(a,v,button){
  if(['password','changePassword','inbox','acceptChange','denyChange','assign','assignSave'].includes(a))return adminAction(a,v)
+ if(a==='aiSettings'&&canUseKey()){
+ modal('إعدادات الذكاء الاصطناعي',`<p>الأولوية لـ Gemini، وبعده Groq تلقائيًا. لو الاتنين مش متاحين هتقدر تدخل مفتاحك وقت الطلب.</p>
+ ${['gemini','groq'].map(p=>'<p>'+service(p)+' — '+(teamAI().includes(p)?'مفتاح الفريق مضاف':'مفتاح الفريق مش مضاف')+'</p>').join('')}
+ ${user.admin?'<p>للفريق، ضيفي GEMINI_API_KEY و GROQ_API_KEY كمتغيرات Sensitive في Production، وبعدها اعملي Redeploy.</p><a href="https://vercel.com/merhanmedhat2006-max/gdgoc-innovation-university/settings/environment-variables" target="_blank" rel="noreferrer">فتح إعدادات Vercel</a>':''}
+ ${personal?btn('forgetKey','إزالة مفتاحي الشخصي'):''}${keyBox()}`)
+ if(!user.ai&&!personal)needKey()
+ return
+ }
+ if(a==='useKey'&&canUseKey()){
+ const field=$('#apiKey'),p=$('#provider').value,key=field.value.trim()
+ field.value=''
+ if(!/^[A-Za-z0-9_-]{20,256}$/.test(key)||key.startsWith('gsk_')!==(p==='groq'))throw Error('راجعي المفتاح والخدمة المختارة')
+ button.textContent='بنجرب المفتاح…'
+ const candidate={[p]:key}
+ try{
+ const result=await api('checkKey',{personal:candidate})
+ if(field!==$('#apiKey')||!panel.open||result.provider!==p)return
+ personal=candidate
+ $('#keyBox').hidden=true
+ render()
+ if(!$('#text'))panel.close()
+ toast('المفتاح اشتغل. جرّبي طلبك تاني.')
+ }finally{button.textContent='اختبار واستخدام المفتاح'}
+ return
+ }
+ if(a==='forgetKey'){personal=null;panel.close();render();toast('اتشال المفتاح الشخصي');return}
  if(a==='close'){panel.close();return}
  if(a==='demo'){clear();demo=true;return start()}
  if(a==='logout'){try{await api('logout')}finally{sessionStorage.removeItem('desktop');clear();login()}return}

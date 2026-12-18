@@ -8,6 +8,61 @@ test('Cairo DST',()=>{
  assert.equal(cairoTime('2026-12-19T10:00'),'2026-12-19T08:00:00.000Z')
  assert.equal(cairoTime('2026-07-19T10:00'),'2026-07-19T07:00:00.000Z')
 })
+
+import {complete,historyOf} from './lib/cloud.js'
+import {ai} from './lib/crm.js'
+test('team Gemini first, Groq on quota, both down request personal key, no secrets in prompts',async t=>{
+ const orig=global.fetch,env={...process.env}
+ const calls=[]
+ let status=200,groqStatus=200
+ Object.assign(process.env,{GEMINI_PRIVATE_DATA:'enabled',GEMINI_API_KEY:'fake-team-google',GROQ_API_KEY:'fake-team-groq'})
+ const parts=[{text:'JSON'}]
+ try{
+ global.fetch=async(url,options)=>{
+ const google=url.includes('googleapis.com')
+ calls.push([new URL(url).host,options.headers,options.body])
+ const code=google?status:groqStatus
+ if(code!==200)return new Response('sensitive upstream error',{status:code})
+ if(url.endsWith('transcriptions'))return Response.json({text:'بعت العرض'})
+ const content=JSON.stringify({answer:'تمام'})
+ return Response.json(google?{candidates:[{content:{parts:[{text:content}]}}]}:{choices:[{message:{content}}]})
+ }
+ await t.test('healthy Gemini skips Groq',async()=>{
+ assert.equal((await complete({action:'ask'},parts)).provider,'gemini')
+ assert.equal(calls.length,1)
+ })
+ await t.test('quota switches automatically',async()=>{
+ status=429
+ assert.equal((await complete({action:'ask'},parts)).provider,'groq')
+ assert.deepEqual(calls.slice(-2).map(x=>x[0]),['generativelanguage.googleapis.com','api.groq.com'])
+ assert.equal(calls.at(-1)[1].Authorization,'Bearer fake-team-groq')
+ assert.equal(calls.at(-1)[1]['x-goog-api-key'],undefined)
+ assert.doesNotMatch(calls.at(-1)[2],/fake-team/)
+ })
+ await t.test('voice fallback transcribes Egyptian audio',async()=>{
+ const output=await ai({action:'audio',mime:'audio/webm',data:'AAAA'},{})
+ assert.deepEqual(output,{text:'بعت العرض',provider:'groq'})
+ assert.equal(calls.at(-1)[2].get('language'),'ar')
+ })
+ await t.test('both unavailable give one safe signal',async()=>{
+ groqStatus=503
+ await assert.rejects(complete({action:'ask'},parts),e=>e.unavailable&&e.status===503&&!e.message.includes('sensitive'))
+ })
+ await t.test('personal key test only calls selected service with synthetic data',async()=>{
+ groqStatus=200
+ const n=calls.length,key='gsk_'+'x'.repeat(32)
+ assert.deepEqual(await ai({action:'checkKey',personal:{groq:key},text:'private-message'},{}),{provider:'groq'})
+ assert.equal(calls.length,n+1)
+ assert.equal(calls.at(-1)[1].Authorization,'Bearer '+key)
+ assert.doesNotMatch(calls.at(-1)[2],/private-message|gsk_/)
+ })
+ }finally{global.fetch=orig;for(const k of ['GEMINI_PRIVATE_DATA','GEMINI_API_KEY','GROQ_API_KEY'])if(env[k]===undefined)delete process.env[k];else process.env[k]=env[k]}
+})
+test('history excludes arbitrary fields and older messages',()=>{
+ const items=Array.from({length:15},(_,i)=>({role:'human',text:String(i),apiKey:'hidden'}))
+ assert.deepEqual(historyOf(items)[0],{role:'human',text:'7'})
+ assert.equal(historyOf(items).length,8)
+})
 test('ambiguous people remain separate',()=>assert.equal(match('كلمت نور',[d,{...d,event:'B'}]).length,2))
 test('no response and slots filled are not new leads',()=>{
  for(const stage of ['Approved - Slots Filled','Declined / No Response','Confirmed'])assert.equal(group({...d,stage}),'closed')

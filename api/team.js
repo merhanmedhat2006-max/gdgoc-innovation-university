@@ -1,3 +1,4 @@
+import {teamProviders} from '../lib/cloud.js'
 import {workflow} from '../lib/reviews.js'
 import {board,ai,fail} from '../lib/crm.js'
 const env=process.env
@@ -46,7 +47,7 @@ export default async function handler(req,res){
  if(verified)cookie(check.access_token,check.expires_in)
  return res.json({verified})
  }
- if(a==='me')return res.json({...m,admin,status:admin?'approved':m.status,tts:!!process.env.GEMINI_TTS_MODEL&&process.env.GEMINI_PRIVATE_DATA==='enabled',privateAudio:env.GEMINI_PRIVATE_DATA==='enabled',ai:!!(env.GEMINI_API_KEY&&env.GEMINI_MODEL)})
+ if(a==='me')return res.json({...m,admin,status:admin?'approved':m.status,providers:teamProviders(),tts:teamProviders().includes('gemini'),privateAudio:!!teamProviders().length,ai:!!teamProviders().length})
  if(!admin&&m.status!=='approved')fail('الحساب غير معتمد',403)
  if(a==='members'||a==='access'){
  if(!admin)fail('للإدارة فقط',403)
@@ -63,7 +64,10 @@ export default async function handler(req,res){
  return res.json({...crm,events:events.map(e=>e.name),assignments})
  }
  if(['newEvent','create','done','save','changes','review','assign'].includes(a))return res.json(await workflow(b,{admin,db}))
- if(['ask','parse','audio','speak'].includes(a))return res.json(await ai(b,m))
+ if(['ask','parse','audio','speak','checkKey'].includes(a)){
+ const owners=a==='ask'?await db('rpc/relay_responsible','',{method:'POST',body:{}}):[]
+ return res.json(await ai(b,m,owners))
+ }
  fail('عملية غير متاحة')
- }catch(e){res.status(e.status||502).json({error:e.status?e.message:'تعذر التأكد من النتيجة. حدّثي الصفحة قبل إعادة المحاولة'})}
+ }catch(e){res.status(e.status||502).json({...(e.unavailable?{unavailable:true}:{}),error:e.status?e.message:'تعذر التأكد من النتيجة. حدّثي الصفحة قبل إعادة المحاولة'})}
 }
