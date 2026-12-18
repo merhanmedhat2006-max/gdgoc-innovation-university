@@ -84,6 +84,52 @@ async function request(action,status,token='test',email='u@example.org'){
  const res={setHeader(){},status(s){this.code=s;return this},code:200,json(x){this.result=x}}
  try{await handler({method:'POST',body:{action},headers:{'content-type':'application/json','x-relay':'1',cookie:'relay='+token}},res);return res.code}finally{global.fetch=old}
 }
+import {teamKeys,manageKey} from './lib/team-keys.js'
+test('only the verified GDG admin can change shared AI keys',async()=>{
+ for(const action of ['saveTeamKey','removeTeamKey']){
+  assert.equal(await request(action,'approved',''),401)
+  for(const status of ['approved','pending','blocked'])assert.equal(await request(action,status),403)
+ }
+})
+test('encrypted team keys work immediately, validate before replacement and never echo',async()=>{
+ const master=process.env.RELAY_AI_MASTER,original=global.fetch
+ process.env.RELAY_AI_MASTER='ab'.repeat(32)
+ const rows=new Map()
+ const db=async(table,path,opts)=>{
+ assert.equal(table,'relay_ai_keys')
+ assert.match(opts.headers['x-relay-proof'],/^[a-f0-9]{64}$/)
+ if(opts.method==='POST'){
+  rows.set(opts.body.provider,opts.body)
+  return [{provider:opts.body.provider}]
+ }
+ if(opts.method==='DELETE'){rows.delete('gemini');return [{provider:'gemini'}]}
+ return [...rows.values()]
+ }
+ const save={action:'saveTeamKey',provider:'gemini',key:'sample'+'x'.repeat(30)}
+ const ok=()=>Response.json({candidates:[{content:{parts:[{text:JSON.stringify({answer:'ok'})}]}}]})
+ try{
+ global.fetch=async()=>ok()
+ assert.deepEqual(await manageKey(db,save),{provider:'gemini'})
+ assert.ok(!JSON.stringify([...rows.values()]).includes(save.key))
+ assert.equal((await teamKeys(db)).gemini,save.key)
+ global.fetch=async()=>new Response(null,{status:429})
+ const replacement={...save,key:save.key+'1'}
+ await assert.rejects(manageKey(db,replacement),{status:503})
+ assert.equal((await teamKeys(db)).gemini,save.key)
+ global.fetch=async()=>ok()
+ await manageKey(db,replacement)
+ assert.equal((await teamKeys(db)).gemini,replacement.key)
+ let used
+ global.fetch=async(url,opts)=>{used=opts.headers['x-goog-api-key'];return ok()}
+ await complete({action:'ask'},[{text:'test'}],await teamKeys(db))
+ assert.equal(used,replacement.key)
+ assert.deepEqual(await teamKeys(async()=>[{...rows.get('gemini'),provider:'groq'}]),{})
+ const remove={action:'removeTeamKey',provider:'gemini'}
+ await assert.rejects(manageKey(db,remove),{status:409})
+ await manageKey(db,{...remove,confirmed:true})
+ assert.deepEqual(await teamKeys(db),{})
+ }finally{global.fetch=original;if(master===undefined)delete process.env.RELAY_AI_MASTER;else process.env.RELAY_AI_MASTER=master}
+})
 test('guest cannot access CRM',async()=>assert.equal(await request('board','pending',''),401))
 test('pending or revoked member cannot read, write or invoke AI',async()=>{
  for(const s of ['pending','blocked'])for(const a of ['save','board','ask','audio','done'])assert.equal(await request(a,s),403)

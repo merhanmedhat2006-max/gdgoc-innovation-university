@@ -78,6 +78,12 @@ function needKey(){
  const box=$('#keyBox')
  if(box){box.hidden=false;box.scrollIntoView({block:'nearest'})}
 }
+async function refreshAI(){
+ const active=user
+ if(!active||!canUseKey())return
+ const state=await api('aiStatus')
+ if(user===active)Object.assign(user,state)
+}
 async function cloud(action,body){
  const rev=revision
  if(user?.ai){
@@ -161,7 +167,7 @@ function render(){
  root.innerHTML=`<div class="shell"><aside>${brand}<nav>${Object.entries(pages).filter(([k])=>k!=='team'||user.admin).map(([k,v])=>btn(k,v,'',page===k?'active':'')).join('')}</nav><footer>${initials(user.name)}<div>${esc(user.name)}<small>${user.admin?'إدارة الفريق':'عضو'}</small></div>${btn('logout','خروج')}</footer></aside><section class="main">
  <div class="compactBrand">${brand}</div><header><div><small class="syncState">${demo?'وضع تجريبي • غير متصل بـ HubSpot':data.error?'الاتصال غير متاح':'آخر مزامنة مع HubSpot • '+fmt(new Date())}</small><h1>${pages[page]}</h1></div><div class="bar"><select id="event" aria-label="الفعالية">${opt('','كل الفعاليات',event)}${eventNames().map(x=>opt(x,x,event)).join('')}</select>${btn('sync','تحديث')}${btn('tasks',String(count),'','bell')}${btn('logout','خروج','','mobile')}</div></header>
  ${!data.error&&page!=='team'?`<div class="bar actions">${btn('createDeal',icon('add')+' إضافة ديل','','primary')}${btn('eventForm','＋ إضافة إيفنت','','soft')}${btn('ask','شات الفريق')}<small>${teamAI().map(service).join(' ← ')||(personal?'مفتاح شخصي':'مساعد مصري على جهازك')}</small></div>`:''}
- ${!demo&&!user.local?'<div class="bar actions">'+btn('inbox',user.admin?'مراجعة التعديلات':'طلباتي المعلقة','','soft')+btn('aiSettings','إعدادات الذكاء الاصطناعي')+(user.admin?btn('password','تعيين كلمة المرور'):'')+'</div>':''}
+ ${!demo&&!user.local?'<div class="bar actions">'+btn('inbox',user.admin?'مراجعة التعديلات':'طلباتي المعلقة','','soft')+btn('aiSettings',user.admin?'مفاتيح الذكاء الاصطناعي للفريق':'إعدادات الذكاء الاصطناعي')+(user.admin?btn('password','تعيين كلمة المرور'):'')+'</div>':''}
  ${data.error?'<article>'+esc(data.error)+'</article>':''}
  ${page==='home'?`<section class="hero"><div><small>مساعد الفريق ✦</small><h2>إيه اللي حصل النهارده؟</h2><p>سجّل نتيجة المكالمة أو اسأل عن المتابعات الجاية.</p><div class="bar">${btn('mic','تسجيل تحديث','','lime')}${btn('ask','افتح الشات','','glass')}</div></div><div class="sound">${Array.from({length:33},(_,i)=>'<b style="height:'+Math.round(12+Math.abs(Math.sin(i*.55))*Math.sin(Math.PI*i/33)*95)+'px"></b>').join('')}</div></section>
  <div class='bar categories'>${Object.entries(kinds).map(([k,label])=>btn('kind',label+' · '+byEvent().filter(d=>!k||category(d)===k).length,k,kind===k?'primary':'soft')).join('')}</div><section class="stats">${['all','new','contacted','closed','due'].map(k=>btn('filter',`<small>${groups[k]}</small><strong>${ds.filter(d=>fits(d,k)).length}</strong>`,k,filter===k?'chosen':'')).join('')}</section>`:''}
@@ -326,14 +332,43 @@ async function voice(button){
  button.textContent='● إنهاء التسجيل'
 }
 panel.onclose=()=>{silence();recording?.stop();recording=null;panel.innerHTML=''}
+function teamKeyControls(){
+ return `<p>المفاتيح دي لكل أعضاء الفريق المقبولين. بنختبر كل مفتاح بطلب بسيط من غير بيانات الفريق قبل ما نحفظه مشفّر. استخدمي حسابات مجانية من غير فوترة.</p>
+ ${['gemini','groq'].map(p=>`<article>
+ <div class="bar"><strong>${service(p)}</strong><small id="status-${p}">${teamAI().includes(p)?'مضاف للفريق':'غير مضاف'}</small>
+ <a target="_blank" rel="noreferrer" href="${p==='gemini'?'https://aistudio.google.com/api-keys':'https://console.groq.com/keys'}">إنشاء مفتاح</a></div>
+ <label>مفتاح ${service(p)} للفريق<input dir="ltr" type="password" id="team-${p}" autocomplete="off" spellcheck="false" maxlength="256" placeholder="API Key"></label>
+ <div class="bar">${btn('saveTeamKey','اختبار وحفظ للفريق',p,'primary')}<span id="remove-${p}">${teamAI().includes(p)?btn('removeTeamKey','إزالة',p):''}</span></div>
+ <small role="status" id="result-${p}"></small></article>`).join('')}
+ <small>الحفظ بيستبدل مفتاح الخدمة دي بس. المفتاح المحفوظ مش بيظهر تاني. الإزالة بتوقف استخدامه هنا فقط.</small>`
+}
 async function click(a,v,button){
  if(['password','changePassword','inbox','acceptChange','denyChange','assign','assignSave'].includes(a))return adminAction(a,v)
  if(a==='aiSettings'&&canUseKey()){
- modal('إعدادات الذكاء الاصطناعي',`<p>الأولوية لـ Gemini، وبعده Groq تلقائيًا. لو الاتنين مش متاحين هتقدر تدخل مفتاحك وقت الطلب.</p>
- ${['gemini','groq'].map(p=>'<p>'+service(p)+' — '+(teamAI().includes(p)?'مفتاح الفريق مضاف':'مفتاح الفريق مش مضاف')+'</p>').join('')}
- ${user.admin?'<p>للفريق، ضيفي GEMINI_API_KEY و GROQ_API_KEY كمتغيرات Sensitive في Production، وبعدها اعملي Redeploy.</p><a href="https://vercel.com/merhanmedhat2006-max/gdgoc-innovation-university/settings/environment-variables" target="_blank" rel="noreferrer">فتح إعدادات Vercel</a>':''}
- ${personal?btn('forgetKey','إزالة مفتاحي الشخصي'):''}${keyBox()}`)
- if(!user.ai&&!personal)needKey()
+ await refreshAI()
+ if(!user)return
+ modal(user.admin?'مفاتيح الذكاء الاصطناعي للفريق':'إعدادات الذكاء الاصطناعي',`<p>الأولوية لـ Gemini، وبعده Groq تلقائيًا. لو الاتنين مش متاحين هتقدر تدخل مفتاحك وقت الطلب.</p>
+ ${user.admin?teamKeyControls():['gemini','groq'].map(p=>'<p>'+service(p)+' — '+(teamAI().includes(p)?'مفتاح الفريق مضاف':'مفتاح الفريق مش مضاف')+'</p>').join('')}
+ ${personal?btn('forgetKey','إزالة مفتاحي الشخصي'):''}${user.admin?'':keyBox()}`)
+ if(!user.ai&&!personal&&!user.admin)needKey()
+ return
+ }
+ if((a==='saveTeamKey'||a==='removeTeamKey')&&user.admin&&canUseKey()){
+ const input=$('#team-'+v),out=$('#result-'+v),remove=a==='removeTeamKey'
+ const key=input.value.trim()
+ if(!remove&&!key)throw Error('دخّلي مفتاح '+service(v))
+ if((remove||teamAI().includes(v))&&!confirm((remove?'إزالة':'استبدال')+' مفتاح '+service(v)+' للفريق كله؟'))return
+ input.value='';input.disabled=true
+ out.textContent=remove?'جاري الإزالة…':'جاري الاختبار والحفظ…'
+ try{
+ await api(a,remove?{provider:v,confirmed:true}:{provider:v,key})
+ await refreshAI()
+ if(!out.isConnected)return
+ $('#status-'+v).textContent=teamAI().includes(v)?'مضاف للفريق':'غير مضاف'
+ $('#remove-'+v).innerHTML=teamAI().includes(v)?btn('removeTeamKey','إزالة',v):''
+ out.textContent=remove?'اتشال مفتاح الفريق.':'نجح الاختبار واتحفظ المفتاح للفريق.'
+ render()
+ }catch(e){out.textContent=e.message}finally{input.disabled=false}
  return
  }
  if(a==='useKey'&&canUseKey()){
@@ -383,7 +418,7 @@ async function click(a,v,button){
  }
  if(a==='detail')return detail(v)
  if(a==='approve'||a==='block'){if(confirm(a==='approve'?'السماح للعضو بالاطلاع على بيانات الفريق وإرسال طلبات تعديل؟':'تأكيد منع الوصول؟'))await members({id:v,status:a==='approve'?'approved':'blocked'});return}
- if(a==='ask'||a==='add'||a==='mic'){if(data.error)throw Error(data.error);editor(v,a==='ask');if(a==='mic')await voice($('[data-act=voice]'));return}
+ if(a==='ask'||a==='add'||a==='mic'){if(data.error)throw Error(data.error);if(!hasAI()&&canUseKey())await refreshAI();if(!user)return;editor(v,a==='ask');if(a==='mic')await voice($('[data-act=voice]'));return}
  if(a==='speech'){
  
  spoken=!spoken

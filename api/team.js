@@ -1,3 +1,4 @@
+import {teamKeys,manageKey} from '../lib/team-keys.js'
 import {teamProviders} from '../lib/cloud.js'
 import {workflow} from '../lib/reviews.js'
 import {board,ai,fail} from '../lib/crm.js'
@@ -47,8 +48,18 @@ export default async function handler(req,res){
  if(verified)cookie(check.access_token,check.expires_in)
  return res.json({verified})
  }
- if(a==='me')return res.json({...m,admin,status:admin?'approved':m.status,providers:teamProviders(),tts:teamProviders().includes('gemini'),privateAudio:!!teamProviders().length,ai:!!teamProviders().length})
- if(!admin&&m.status!=='approved')fail('الحساب غير معتمد',403)
+ const db=(table,path='',options={})=>sb(path,{db:true,token,table,...options})
+ if(a==='me'||a==='aiStatus'){
+ const providers=admin||m.status==='approved'?teamProviders(await teamKeys(db).catch(()=>({}))):[]
+ const state={providers,tts:providers.includes('gemini'),privateAudio:!!providers.length,ai:!!providers.length}
+ if(a==='aiStatus')return res.json(state)
+ return res.json({...m,admin,status:admin?'approved':m.status,...state})
+ }
+ if(a==='saveTeamKey'||a==='removeTeamKey'){
+ if(!admin)fail('للإدارة فقط',403)
+ return res.json(await manageKey(db,b))
+ }
+  if(!admin&&m.status!=='approved')fail('الحساب غير معتمد',403)
  if(a==='members'||a==='access'){
  if(!admin)fail('للإدارة فقط',403)
  if(a==='access'){
@@ -58,7 +69,6 @@ export default async function handler(req,res){
  }
  return res.json((await sb('?order=created_at.desc',{db:true,token})).filter(x=>x.id!==user.id))
  }
- const db=(table,path='',options={})=>sb(path,{db:true,token,table,...options})
  if(a==='board'){
  const [crm,events,assignments]=await Promise.all([board(),db('relay_events','?select=name&order=name'),db('rpc/relay_responsible','',{method:'POST',body:{}})])
  return res.json({...crm,events:events.map(e=>e.name),assignments})
@@ -66,7 +76,8 @@ export default async function handler(req,res){
  if(['newEvent','create','done','save','changes','review','assign'].includes(a))return res.json(await workflow(b,{admin,db}))
  if(['ask','parse','audio','speak','checkKey'].includes(a)){
  const owners=a==='ask'?await db('rpc/relay_responsible','',{method:'POST',body:{}}):[]
- return res.json(await ai(b,m,owners))
+ const keys=b.personal||a==='checkKey'?undefined:await teamKeys(db)
+ return res.json(await ai(b,m,owners,keys))
  }
  fail('عملية غير متاحة')
  }catch(e){res.status(e.status||502).json({...(e.unavailable?{unavailable:true}:{}),error:e.status?e.message:'تعذر التأكد من النتيجة. حدّثي الصفحة قبل إعادة المحاولة'})}
