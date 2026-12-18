@@ -1,4 +1,4 @@
-export const actions={create:'إضافة صفقة',save:'تحديث صفقة',done:'إتمام مهمة',newEvent:'إضافة إيفنت'}
+export const actions={create:'إضافة صفقة',save:'تحديث صفقة',done:'إتمام مهمة',newEvent:'إضافة إيفنت',edit:'تعديل بيانات صفقة',archive:'حذف صفقة'}
 export const states={pending:'مستني الموافقة',sending:'جاري التنفيذ',sent:'اتنفّذ',rejected:'مرفوض',check:'محتاج مراجعة'}
 export function leadWork(d,data){
  const target='deals:'+d.id
@@ -9,6 +9,6 @@ export function leadWork(d,data){
  const owners=[...new Map(assigned.map(a=>[a.member,a.name])).values()]
  const history=(data.credits||[]).filter(c=>c.target===target)
  const added=history.find(c=>c.action==='create')?.actor_name
- const last=history.find(c=>c.action==='save'||c.action==='done')
+ const last=history.find(c=>['save','done','edit'].includes(c.action))
  return {owners,added,last,history,direct:!!direct}
 }

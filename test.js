@@ -436,6 +436,49 @@ test('only administrator approval sends a queued CRM change once',async()=>{
  assert.equal(writes,1)
  }finally{global.fetch=old}
 })
+test('deal edits and archives require matching administrative review, reject stale versions and never delete associations',async()=>{
+ const old=global.fetch,requests=[]
+ const id='12345678-1111-4222-8888-111111111111',version='2026-12-18T12:00:00.000Z'
+ let row
+ const db=async(table,path,o)=>{
+ if(table==='relay_members')return [{status:'approved'}]
+ if(o.method==='POST'){row={author:'member',status:'pending',...o.body};return}
+ if(!path.endsWith('eq.'+row.status))return []
+ if(o.method==='PATCH')Object.assign(row,o.body)
+ return [structuredClone(row)]
+ }
+ const payload={id:'456',original:'Lead',originalEvent:'Launch',version,confirmed:true}
+ const accept={action:'review',id,decision:'accept',confirmed:true}
+ global.fetch=async(url,o)=>{
+ requests.push({url,method:o.method,body:o.body})
+ if(o.method==='DELETE')return new Response(null,{status:204})
+ return Response.json({id:'456',updatedAt:version,properties:{dealname:'Lead',event_name:'Launch',description:'Old'}})
+ }
+ try{
+ const archive={...payload,action:'archive'}
+ const edit={...payload,action:'edit',name:'New',was_name:'Lead',desc:'',was_desc:'Old',company:'55'}
+ for(const p of [edit,archive]){
+ await assert.rejects(workflow({...p,confirmed:false},{db,admin:false}),{status:409})
+ await workflow(p,{db,admin:false})
+ await assert.rejects(workflow(accept,{db,admin:false}),{status:403})
+ await assert.rejects(workflow(accept,{db,admin:true}),{status:409})
+ await workflow({...accept,decision:'reject'},{db,admin:true})
+ assert.equal(requests.length,0)
+ }
+ await workflow(edit,{db,admin:false})
+ await workflow({...accept,confirmDeal:'edit:456'},{db,admin:true})
+ assert.equal(requests.at(-1).method,'PATCH')
+ assert.deepEqual(JSON.parse(requests.at(-1).body),{properties:{dealname:'New',description:''}})
+ await workflow({...archive,version:'2026-01-01T12:00:00Z'},{db,admin:false})
+ await assert.rejects(workflow({...accept,confirmDeal:'archive:456'},{db,admin:true}),{status:409})
+ assert.equal(row.status,'check')
+ await workflow(archive,{db,admin:false})
+ await workflow({...accept,confirmDeal:'archive:456'},{db,admin:true})
+ assert.equal(row.status,'sent')
+ await assert.rejects(workflow({...accept,confirmDeal:'archive:456'},{db,admin:true}),{status:409})
+ assert.deepEqual(requests.filter(x=>x.method==='DELETE'),[{url:'https://api.hubapi.com/crm/v3/objects/deals/456',method:'DELETE',body:undefined}])
+ }finally{global.fetch=old}
+})
 test('member cannot assign people or push deals, tasks or events directly',async()=>{
  const db=async()=>{throw Error('should not write')}
  await assert.rejects(workflow({action:'assign'},{admin:false,db}),{status:403})

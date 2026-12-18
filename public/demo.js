@@ -29,6 +29,11 @@ export function preview(action,b){
  }
  case 'access':members.find(x=>x.id===b.id).status=b.status
  case 'members':return members
+ case 'archive':if(d)deals.splice(deals.indexOf(d),1);return {}
+ case 'edit':
+ for(const key of ['name','event','kind','desc'])if(Object.hasOwn(b,key))d[key]=b[key]
+ if(b.stage){d.stageId=b.stage;d.stage=d.steps.find(s=>s.id===b.stage).label}
+ return {}
  case 'done':d.tasks=d.tasks.filter(t=>t.id!==b.task);return {}
  case 'save':
  if(b.note)d.logs.unshift({at:date(0),by:'preview',text:b.note})

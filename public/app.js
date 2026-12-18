@@ -250,7 +250,48 @@ function modal(title,body){
 }
 function detail(id){
  const d=data.deals.find(x=>x.id===id)
- modal(d.name,`${badge(d)}${workLabel(d,true)}${user.admin&&!demo&&!user.local?btn('assign','تعيين مسؤول الصفقة','deals:'+id,'soft'):''}<p>${esc([d.event,d.kind,...(d.companies||[]),...d.people].join(' · '))}</p><p class="text">${esc(d.desc)}</p>${btn('add','تحديث الصفقة',id,'primary')}<h3>المتابعات</h3>${d.tasks.map(t=>'<p>'+esc(t.title)+' · '+fmt(t.at)+'</p>').join('')||'لا توجد مهام'}${workHistory(d)}<h3>سجل الملاحظات</h3>${d.logs.map(l=>'<article><small>'+fmt(l.at)+'</small><p class="text">'+esc(l.text)+'</p></article>').join('')||'لا توجد ملاحظات'}`)
+ modal(d.name,`${badge(d)}${workLabel(d,true)}${user.admin&&!demo&&!user.local?btn('assign','تعيين مسؤول الصفقة','deals:'+id,'soft'):''}<p>${esc([d.event,d.kind,...(d.companies||[]),...d.people].join(' · '))}</p><p class="text">${esc(d.desc)}</p><div class="bar">${btn('add','تسجيل تحديث',id,'primary')}${user.local?'':btn('editForm','تعديل الصفقة',id,'soft')+btn('archiveForm','حذف الصفقة',id,'danger')}</div><h3>المتابعات</h3>${d.tasks.map(t=>'<p>'+esc(t.title)+' · '+fmt(t.at)+'</p>').join('')||'لا توجد مهام'}${workHistory(d)}<h3>سجل الملاحظات</h3>${d.logs.map(l=>'<article><small>'+fmt(l.at)+'</small><p class="text">'+esc(l.text)+'</p></article>').join('')||'لا توجد ملاحظات'}`)
+}
+const editLabels={name:'اسم الصفقة',event:'الإيفنت',kind:'نوع التواصل',stage:'المرحلة',desc:'التفاصيل'}
+function editForm(d){
+ const kinds=['Sponsor','Speaker','Company']
+ if(d.kind&&!kinds.includes(d.kind))kinds.unshift(d.kind)
+ modal('تعديل الصفقة',`<label>اسم الصفقة<input id="edit-name" maxlength="160" value="${esc(d.name)}"></label>
+ <label>الإيفنت<input id="edit-event" list="editEvents" maxlength="100" value="${esc(d.event)}"></label>
+ <datalist id="editEvents">${eventNames().map(n=>opt(n,n)).join('')}</datalist>
+ <label>نوع التواصل<select id="edit-kind">${opt('','غير محدد',d.kind)}${kinds.map(k=>opt(k,k,d.kind)).join('')}</select></label>
+ <label>المرحلة<select id="edit-stage">${d.steps.map(s=>opt(s.id,s.label,d.stageId)).join('')}</select></label>
+ <label>التفاصيل<textarea id="edit-desc" maxlength="3000">${esc(d.desc||'')}</textarea></label>
+ <small>التعديل يخص الصفقة فقط. الشركة والأشخاص المرتبطين بيها هيفضلوا زي ما هم.</small>
+ <div class="bar">${btn('edit',demo?'تعديل تجريبي':'إرسال التعديل للمراجعة',d.id,'primary')}${btn('detail','رجوع',d.id)}</div>`)
+}
+function archiveForm(d){
+ modal('حذف الصفقة',`<h3>${esc(d.name)} · #${esc(d.id)}</h3><p>${esc(d.event)} · ${esc(d.stage)}</p>
+ <p>${demo?'الحذف في المعاينة فقط.':'بعد موافقة الإدارة، الصفقة هتتنقل لسلة محذوفات HubSpot. الشركة وجهات الاتصال مش هيتحذفوا.'}</p>
+ <div class="bar">${btn('archive',demo?'حذف تجريبي':'إرسال طلب الحذف',d.id,'danger')}${btn('detail','إلغاء',d.id)}</div>`)
+}
+async function manageDeal(action,id){
+ const d=data.deals.find(x=>x.id===id)
+ if(!d)throw Error('الصفقة مش موجودة. حدّثي الصفحة')
+ if(action==='editForm')return editForm(d)
+ if(action==='archiveForm')return archiveForm(d)
+ const request={id,action,original:d.name,originalEvent:d.event,version:d.version,confirmed:true}
+ if(action==='edit'){
+ let changed=false
+ for(const key of Object.keys(editLabels)){
+ const before=key==='stage'?d.stageId:d[key]||''
+ const value=$('#edit-'+key).value.trim()
+ if(value===before.trim())continue
+ if(!value&&!['kind','desc'].includes(key))throw Error('راجعي '+editLabels[key])
+ request[key]=value;request['was_'+key]=before;changed=true
+ }
+ if(!changed)throw Error('مفيش تغييرات في الصفقة')
+ }
+ if(!confirm(reviewText(request)+'\n'+(demo?'تنفيذ في المعاينة؟':'إرسال الطلب لمراجعة الإدارة؟')))return
+ await api(action,request)
+ panel.close()
+ if(demo){event='';kind='';filter='all';await start()}
+ toast(demo?'تم في المعاينة فقط':'الطلب في انتظار موافقة الإدارة')
 }
 function editor(id='',ask=false){
  const ds=scope()
@@ -382,6 +423,7 @@ function teamKeyControls(){
  <small>الحفظ بيستبدل مفتاح الخدمة دي بس. المفتاح المحفوظ مش بيظهر تاني. الإزالة بتوقف استخدامه هنا فقط.</small>`
 }
 async function click(a,v,button){
+ if(['editForm','archiveForm','edit','archive'].includes(a))return manageDeal(a,v)
  if(['password','changePassword','inbox','acceptChange','denyChange','assign','assignSave'].includes(a))return adminAction(a,v)
  if(a==='activity'||a==='memberWork')return activity(v)
  if(a==='aiSettings'&&canUseKey()){
@@ -573,6 +615,12 @@ function directory(){
 function reviewText(p,past=false){
  p=Object.fromEntries(Object.entries(p).filter(([,value])=>typeof value==='string'))
  const deal=data.deals.find(d=>d.id===p.id)
+ if(p.action==='archive'||p.action==='edit'){
+ const title=actions[p.action]+' · '+p.original+' #'+p.id+' · '+p.originalEvent
+ if(p.action==='archive')return title+'\nنقل الصفقة فقط لسلة محذوفات HubSpot'
+ const value=(key,v)=>key==='stage'?(deal?.steps.find(s=>s.id===v)?.label||v):v||'فارغ'
+ return [title,...Object.keys(editLabels).filter(k=>Object.hasOwn(p,k)).map(k=>editLabels[k]+' · من «'+value(k,p['was_'+k])+'» إلى «'+value(k,p[k])+'»')].join('\n')
+ }
  const pipe=data.pipes?.find(x=>x.id===p.pipeline)
  const stage=(deal?.steps||pipe?.steps||[]).find(s=>s.id===p.stage)?.label||p.stage
  return [({save:'تحديث صفقة',create:'إضافة صفقة',done:'إتمام مهمة',newEvent:'إضافة إيفنت للفريق'})[p.action],
@@ -619,20 +667,25 @@ async function activity(member=''){
  }
  $('#activitySearch').oninput=draw;$('#activityState').onchange=draw;draw()
 }
+let reviewItems=new Map()
 async function inbox(){
  const rows=await api('changes')
+ reviewItems=new Map(rows.map(r=>[r.id,r.payload]))
  modal(user.admin?'مراجعة التعديلات':'طلباتي المعلقة',rows.map(r=>{
  const pending=r.status==='pending',p=r.payload
  return '<article class="review"><strong>بعت الطلب · '+esc(r.author_name||r.relay_members?.name)+' · '+esc(r.relay_members?.email)+'</strong><small>'+fmt(r.created_at)+'</small><p class="text">'+esc(reviewText(p))+'</p>'+
- (pending&&user.admin?'<div class="bar">'+btn('acceptChange',p.action==='newEvent'?'تأكيد إضافة الإيفنت':'تأكيد وإرسال لـ HubSpot',r.id,'primary')+btn('denyChange','رفض',r.id,'soft')+'</div>':'<small>'+(pending?'في انتظار الإدارة':r.status==='sending'?'جاري الإرسال أو التحقق':'راجعي السجل يدويًا قبل إعادة الطلب')+'</small>')+'</article>'
+ (pending&&user.admin?'<div class="bar">'+btn('acceptChange',p.action==='archive'?'تأكيد الحذف من HubSpot':p.action==='newEvent'?'تأكيد إضافة الإيفنت':'تأكيد وإرسال لـ HubSpot',r.id,p.action==='archive'?'danger':'primary')+btn('denyChange','رفض',r.id,'soft')+'</div>':'<small>'+(pending?'في انتظار الإدارة':r.status==='sending'?'جاري الإرسال أو التحقق':'راجعي السجل يدويًا قبل إعادة الطلب')+'</small>')+'</article>'
  }).join('')||'<p>مفيش تعديلات في انتظار المراجعة.</p>')
 }
 async function adminAction(a,v){
  if(a==='inbox')return inbox()
  if(a==='acceptChange'||a==='denyChange'){
  const send=a==='acceptChange'
- if(!confirm(send?'تنفيذ التعديل المعروض الآن؟':'رفض التعديل من غير تنفيذه؟'))return
- await api('review',{id:v,confirmed:true,decision:send?'accept':'reject'})
+ const p=reviewItems.get(v)
+ if(!p)throw Error('افتحي قائمة الطلبات من جديد')
+ const specific=['edit','archive'].includes(p.action)
+ if(!confirm(send?(specific?reviewText(p)+'\n':'')+(p.action==='archive'?'تأكيد نقل الصفقة دي لسلة المحذوفات؟':'تنفيذ التعديل المعروض الآن؟'):'رفض التعديل من غير تنفيذه؟'))return
+ await api('review',{id:v,confirmed:true,decision:send?'accept':'reject',confirmDeal:send&&specific?p.action+':'+p.id:undefined})
  const crm=panel.querySelector('[data-act=acceptChange][data-v="'+v+'"]')?.textContent.includes('HubSpot');panel.close();await start();toast(send?'تم تنفيذ التعديل':'تم رفض الطلب');if(send&&crm)speak('إرسال','sent');return
  }
  if(a==='assign'){
