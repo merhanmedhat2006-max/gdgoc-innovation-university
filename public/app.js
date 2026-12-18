@@ -190,7 +190,12 @@ async function understand(ask){
  const input=$('#text'),text=input.value.trim()
  if(!text)throw Error('اكتبي أو سجلي الأول')
  if(ask){
- const quick=questions(text,scope(),user.id)
+ let quick=questions(text,scope(),user.id)
+ if(!quick&&available('e5')){
+ const intent=await infer('e5',text).catch(()=>'none')
+ const report={tasks:'المتابعات',remaining:'مين لسه',today:'أنا كلمت مين النهارده'}[intent]
+ if(report)quick=questions(report,scope(),user.id)
+ }
  const simple=/^(انا كلمت مين النهارده|مين لسه|ايه المتابعات|الفريق كلم مين النهارده)[؟?]?$/i.test(normalize(text))
  const answer=quick&&(simple||!user.ai)?quick:!user.ai?'اسألي عن تواصل النهارده أو المتابعات أو مين لسه.':(await api('ask',{text,event,kind})).answer
  if(input===$('#text')&&panel.open){
@@ -202,9 +207,9 @@ async function understand(ask){
  const selected=$('#deal'),chosen=selected.value
  const local=draft(text,scope(),chosen)
  let result=local,warning=''
- if(!user.ai&&local.id&&!local.stage&&available('qwen')&&localIntent(text).intent==='none'&&!/مش|ما |مفيش|رفض|محدش|لسه|متغيرش|مردوش|ش |الغي|بكره|هكلم|هبعت/.test(clean(text))){
+ if(!user.ai&&local.id&&!local.stage&&available('e5')&&localIntent(text).intent==='none'&&!/مش|ما |مفيش|رفض|محدش|لسه|متغيرش|مردوش|ش |الغي|بكره|هكلم|هبعت/.test(clean(text))){
  try{
- const guess=await infer('qwen',text)
+ const guess=await infer('e5',text)
  if((guess==='proposal'&&/بعت|ارسل|sent/.test(clean(text)))||(guess==='contacted'&&/تليفون|رنّ?يت|مكالمه|ناقشت|قابلت|call/.test(clean(text))))result={...local,stage:stageFor(scope().find(d=>d.id===local.id),guess)}
  }catch{warning='استخدمت القواعد المحلية. '}
  }
@@ -307,17 +312,21 @@ async function click(a,v,button){
  return
  }
  if(a==='testModels'){
- if(!available('whisper')||!available('qwen'))throw Error('استني لما تحميل الموديلات يخلص')
+ if(!available('whisper')||!available('e5'))throw Error('استني لما تحميل الموديلات يخلص')
  button.textContent='بنجرب التفريغ وفهم النص…'
  try{
  const voiceBank=await (await fetch('/voice.json')).json()
  const sample=new Blob([Uint8Array.from(atob(voiceBank.test),c=>c.charCodeAt(0))],{type:'audio/mpeg'})
  const transcript=await transcribe(sample)
  if($('#text'))$('#text').value=transcript
- button.textContent='تجربة تصنيف Qwen…'
- const guess=await infer('qwen','اتصلت بنور')
- if($('#text'))$('#text').value=transcript
- toast('Whisper فرّغ التسجيل. تصنيف Qwen لجملة «اتصلت بنور» هو '+({contacted:'تم التواصل',proposal:'إرسال عرض',none:'غير محدد'})[guess])
+ button.textContent='تجربة تصنيف E5…'
+ const guess=await infer('e5','اتصلت بنور')
+ const negative=await infer('e5','لسه مكلمناش حد')
+ const result=document.createElement('p')
+ result.textContent='تجربة صوتية: كلمت نور وبعت العرض وهتابع بكرة الساعة تلاتة العصر. قارني الكلام بالنص المفرّغ فوق. تصنيف «اتصلت بنور»: '+(guess==='contacted'?'تم التواصل':'غير محدد')+'، وتصنيف «لسه مكلمناش حد»: '+(negative==='none'?'بدون تعديل':'راجعي النتيجة')
+ panel.querySelector('.testResult')?.remove()
+ result.className='testResult'
+ button.closest('.bar').after(result)
  }finally{button.textContent='اختبار الموديلات'}
  return
  }

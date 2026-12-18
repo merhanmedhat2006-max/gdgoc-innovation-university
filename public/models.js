@@ -1,6 +1,6 @@
 const models={
  whisper:{id:'Xenova/whisper-base',revision:'64da57285918e20ea79ea5c88eed7197933abaa8',files:{'config.json':2248,'generation_config.json':3776,'preprocessor_config.json':339,'tokenizer_config.json':282683,'tokenizer.json':2480466,'onnx/encoder_model_quantized.onnx':23200850,'onnx/decoder_model_merged_quantized.onnx':53707539}},
- qwen:{id:'onnx-community/Qwen3-0.6B-ONNX-OPT',revision:'4799e655597b49210adb5c1ebe5b9d3bd04005a0',files:{'config.json':1770,'generation_config.json':249,'tokenizer_config.json':5051,'tokenizer.json':9117036,'onnx/model_q4.onnx':369635,'onnx/model_q4.onnx_data':403007488}}
+ e5:{id:'Xenova/multilingual-e5-small',revision:'761b726dd34fb83930e26aab4e9ac3899aa1fa78',files:{'config.json':658,'tokenizer_config.json':443,'tokenizer.json':17082730,'onnx/model_quantized.onnx':118308185}}
 }
 const cacheName='gdgoc-browser-models-1'
 const total=Object.values(models).flatMap(m=>Object.values(m.files)).reduce((a,b)=>a+b)
@@ -42,6 +42,7 @@ async function lib(){
 async function preload(){
  loaded=0;last=-1
  const cache=await caches.open(cacheName)
+ for(const key of await cache.keys())if(key.url.includes('/Qwen3-0.6B-ONNX-OPT/'))await cache.delete(key)
  for(const [name,m] of Object.entries(models)){
   for(const [file,size] of Object.entries(m.files))await download(cache,m,file,size)
   ready.add(name);postMessage({ready:name})
@@ -50,7 +51,15 @@ async function preload(){
 }
 const start=()=>preload().catch(e=>postMessage({problem:e.message}))
 if(navigator.locks)navigator.locks.request(cacheName,start);else start()
-let whisper,qwen
+let whisper,encoder,vectors
+const examples=[
+ ['contacted','اتصلت بنور'],['contacted','رنيت على الشركة وكلمتهم في التليفون'],['contacted','عملنا مكالمة مع مسؤول التسويق'],
+ ['proposal','بعتلهم العرض'],['proposal','أرسلت البروبوزال للشركة'],['proposal','بعت ملف الرعاية للعميل'],
+ ['none','لسه مكلمناش حد'],['none','محدش رد عليا'],['none','متغيرش أي حاجة'],['none','أهلا عامل إيه'],
+ ['remaining','فاضل مين لسه ما كلمناهوش'],['remaining','مين الشركات اللي ما بدأناش معاها'],
+ ['today','كلمت مين النهارده'],['today','أنا اتواصلت مع مين اليوم'],
+ ['tasks','عندي إيه محتاج متابعة'],['tasks','إيه المواعيد اللي عليا دلوقتي']
+]
 async function run(kind,value){
  const {pipeline}=await lib()
  const {id,revision}=models[kind]
@@ -59,12 +68,13 @@ async function run(kind,value){
  const r=await whisper(value,{language:'ar',task:'transcribe',chunk_length_s:25,stride_length_s:4})
  return r.text.trim()
  }
- qwen??=await pipeline('text-generation',id,{revision,dtype:'q4',device:'wasm'})
- const prompt='Classify Egyptian Arabic. Reply with one digit: 1 contacted, 2 sent offer or proposal, 0 other or negated. Text: '+value.slice(0,260)+' /no_think'
- const r=await qwen([{role:'user',content:prompt}],{max_new_tokens:12,do_sample:false,return_full_text:false})
- const output=r[0].generated_text
- const code=(Array.isArray(output)?output.at(-1).content:output).replace(/<think>[\s\S]*?<\/think>/g,'').trim()
- return ({1:'contacted',2:'proposal'})[code]||'none'
+ encoder??=await pipeline('feature-extraction',id,{revision,dtype:'q8',device:'wasm'})
+ const encode=async texts=>(await encoder(texts.map(x=>'query: '+x),{pooling:'mean',normalize:true})).tolist()
+ vectors??=await encode(examples.map(x=>x[1]))
+ const [query]=await encode([value.slice(0,260)])
+ const scores=vectors.map((vec,i)=>({label:examples[i][0],score:vec.reduce((sum,x,j)=>sum+x*query[j],0)})).sort((a,b)=>b.score-a.score)
+ const first=scores[0],other=scores.find(x=>x.label!==first.label)
+ return first.score>=0.80&&first.score-other.score>=0.012?first.label:'none'
 }
 let queue=Promise.resolve()
 self.onmessage=({data:{kind,value,id}})=>{
