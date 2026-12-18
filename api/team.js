@@ -1,6 +1,6 @@
 import {teamKeys,manageKey} from '../lib/team-keys.js'
 import {teamProviders} from '../lib/cloud.js'
-import {workflow} from '../lib/reviews.js'
+import {workflow,readRows} from '../lib/reviews.js'
 import {board,ai,fail} from '../lib/crm.js'
 const env=process.env
 async function sb(path,{method='GET',body,token,db=false,headers={},table="relay_members"}={}){
@@ -11,7 +11,7 @@ async function sb(path,{method='GET',body,token,db=false,headers={},table="relay
  fail(code==='same_password'?'كلمة المرور دي مستخدمة بالفعل':code==='reauthentication_needed'?'سجلي دخول جديد قبل تغيير كلمة المرور':r.status===429?'محاولات كتير، استني دقيقة':'تعذر الحفظ. اختاري كلمة مرور قوية ومختلفة',400)
  }
  if(!r.ok)fail(r.status===429?'محاولات كتير، جربي بعد شوية':db?'راجعي إعداد قاعدة البيانات':token?'سجلي الدخول تاني':'راجعي بيانات الحساب أو حالة الطلب مع الإدارة',token?401:400)
- return r.status===204?{}:r.json()
+ return r.status===204||r.status===201&&!headers.Prefer?.includes('return=representation')?{}:r.json()
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store')
@@ -70,10 +70,10 @@ export default async function handler(req,res){
  return res.json((await sb('?order=created_at.desc',{db:true,token})).filter(x=>x.id!==user.id))
  }
  if(a==='board'){
- const [crm,events,assignments]=await Promise.all([board(),db('relay_events','?select=name&order=name'),db('rpc/relay_responsible','',{method:'POST',body:{}})])
- return res.json({...crm,events:events.map(e=>e.name),assignments})
+ const [crm,events,assignments,credits]=await Promise.all([board(),db('relay_events','?select=name&order=name'),db('rpc/relay_responsible','',{method:'POST',body:{}}),readRows(db,'relay_activity','?change_id=not.is.null&select=actor,actor_name,at,action,target,subject&order=at.desc,id.desc')])
+ return res.json({...crm,events:events.map(e=>e.name),assignments,credits})
  }
- if(['newEvent','create','done','save','changes','review','assign'].includes(a))return res.json(await workflow(b,{admin,db}))
+ if(['newEvent','create','done','save','changes','activity','review','assign'].includes(a))return res.json(await workflow(b,{admin,db}))
  if(['ask','parse','audio','speak','checkKey'].includes(a)){
  const owners=a==='ask'?await db('rpc/relay_responsible','',{method:'POST',body:{}}):[]
  const keys=b.personal||a==='checkKey'?undefined:await teamKeys(db)

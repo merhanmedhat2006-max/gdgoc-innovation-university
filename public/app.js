@@ -1,3 +1,4 @@
+import {actions,states,leadWork} from './work.js'
 import {readKey} from './key-format.js'
 import {today,group,questions,cairoTime,normalize} from './core.js'
 import {preview} from './demo.js'
@@ -168,7 +169,7 @@ function render(){
  root.innerHTML=`<div class="shell"><aside>${brand}<nav>${Object.entries(pages).filter(([k])=>k!=='team'||user.admin).map(([k,v])=>btn(k,v,'',page===k?'active':'')).join('')}</nav><footer>${initials(user.name)}<div>${esc(user.name)}<small>${user.admin?'إدارة الفريق':'عضو'}</small></div>${btn('logout','خروج')}</footer></aside><section class="main">
  <div class="compactBrand">${brand}</div><header><div><small class="syncState">${demo?'وضع تجريبي • غير متصل بـ HubSpot':data.error?'الاتصال غير متاح':'آخر مزامنة مع HubSpot • '+fmt(new Date())}</small><h1>${pages[page]}</h1></div><div class="bar"><select id="event" aria-label="الفعالية">${opt('','كل الفعاليات',event)}${eventNames().map(x=>opt(x,x,event)).join('')}</select>${btn('sync','تحديث')}${btn('tasks',String(count),'','bell')}${btn('logout','خروج','','mobile')}</div></header>
  ${!data.error&&page!=='team'?`<div class="bar actions">${btn('createDeal',icon('add')+' إضافة ديل','','primary')}${btn('eventForm','＋ إضافة إيفنت','','soft')}${btn('ask','شات الفريق')}<small>${teamAI().map(service).join(' ← ')||(personal?'مفتاح شخصي':'مساعد مصري على جهازك')}</small></div>`:''}
- ${!demo&&!user.local?'<div class="bar actions">'+btn('inbox',user.admin?'مراجعة التعديلات':'طلباتي المعلقة','','soft')+btn('aiSettings',user.admin?'مفاتيح الذكاء الاصطناعي للفريق':'إعدادات الذكاء الاصطناعي')+(user.admin?btn('password','تعيين كلمة المرور'):'')+'</div>':''}
+ ${!demo&&!user.local?'<div class="bar actions">'+btn('inbox',user.admin?'مراجعة التعديلات':'طلباتي المعلقة','','soft')+btn('activity',user.admin?'سجل النشاط':'سجل طلباتي')+btn('aiSettings',user.admin?'مفاتيح الذكاء الاصطناعي للفريق':'إعدادات الذكاء الاصطناعي')+(user.admin?btn('password','تعيين كلمة المرور'):'')+'</div>':''}
  ${data.error?'<article>'+esc(data.error)+'</article>':''}
  ${page==='home'?`<section class="hero"><div><small>مساعد الفريق ✦</small><h2>إيه اللي حصل النهارده؟</h2><p>سجّل نتيجة المكالمة أو اسأل عن المتابعات الجاية.</p><div class="bar">${btn('mic','تسجيل تحديث','','lime')}${btn('ask','افتح الشات','','glass')}</div></div><div class="sound">${Array.from({length:33},(_,i)=>'<b style="height:'+Math.round(12+Math.abs(Math.sin(i*.55))*Math.sin(Math.PI*i/33)*95)+'px"></b>').join('')}</div></section>
  <div class='bar categories'>${Object.entries(kinds).map(([k,label])=>btn('kind',label+' · '+byEvent().filter(d=>!k||category(d)===k).length,k,kind===k?'primary':'soft')).join('')}</div><section class="stats">${['all','new','contacted','closed','due'].map(k=>btn('filter',`<small>${groups[k]}</small><strong>${ds.filter(d=>fits(d,k)).length}</strong>`,k,filter===k?'chosen':'')).join('')}</section>`:''}
@@ -179,17 +180,30 @@ function render(){
  if(page==='team')members().catch(e=>toast(e.message));else list()
 }
 const badge=d=>`<span class="tag ${group(d)}">${esc(d.stage)}</span>`
-const row=d=>btn('detail',`<div class="who">${initials(d.name)}<div>${esc(d.name)}<small>${contactLabel(d)}</small></div></div><div>${esc(d.event)}<small>${esc(d.kind)}</small></div><div>${badge(d)}</div><div>${d.tasks.length?fmt(d.tasks[0].at):'—'}</div><span>‹</span>`,d.id,'row')
+function workLabel(d,full=false){
+ if(demo||user.local)return ''
+ const {owners,added,last,direct}=leadWork(d,data)
+ const by=owners.length?owners.join('، '):'غير معيّن'
+ return '<small class="leadOwner">'+(owners.length&&!direct?'مسؤول التواصل':'مسؤول الصفقة')+' · '+esc(by)+'</small>'+
+ (added?'<small>أضافها · '+esc(added)+'</small>':'')+
+ (last?'<small>'+(last.action==='done'?'آخر إتمام مهمة':'آخر تحديث')+' · '+esc(last.actor_name||'غير مسجّل')+(full?' · '+fmt(last.at):'')+'</small>':'')
+}
+function workHistory(d){
+ const {history}=leadWork(d,data)
+ if(!history.length)return ''
+ return '<h3>نشاط الصفقة المعتمد</h3>'+history.map(c=>'<article><strong>'+esc(c.actor_name||'غير مسجّل')+'</strong> · '+esc(actions[c.action])+'<small>'+fmt(c.at)+'</small></article>').join('')
+}
+const row=d=>btn('detail',`<div class="who">${initials(d.name)}<div>${esc(d.name)}<small>${contactLabel(d)}</small>${workLabel(d)}</div></div><div>${esc(d.event)}<small>${esc(d.kind)}</small></div><div>${badge(d)}</div><div>${d.tasks.length?fmt(d.tasks[0].at):'—'}</div><span>‹</span>`,d.id,'row')
 function list(){
- const hit=s=>normalize(s).includes(normalize(query)),ds=scope().filter(d=>hit([d.name,...d.companies,...d.people,d.kind,d.stage].join(' ')))
+ const hit=s=>normalize(s).includes(normalize(query)),ds=scope().filter(d=>hit([d.name,...d.companies,...d.people,d.kind,d.stage,...leadWork(d,data).owners,...leadWork(d,data).history.map(c=>c.actor_name)].join(' ')))
  let html=''
  if(page==='home'){
  const rows=ds.filter(d=>fits(d,filter))
  if(rows.length)html='<div class="row labels"><span>الصفقة / جهة الاتصال</span><span>الفعالية</span><span>المرحلة</span><span>المتابعة القادمة</span></div>'+rows.map(row).join('')
  }
  if(page==='org')html=directory()
- if(page==='pipe'&&ds.length)html='<div class="lanes">'+[...new Set(ds.map(d=>d.pipeline))].map(p=>{const list=ds.filter(d=>d.pipeline===p);return '<h4>'+esc(p||'مسار الفريق')+'</h4><div class="track">'+list[0].steps.map(s=>{const cards=list.filter(d=>d.stageId===s.id);return `<section><b>${esc(s.label)} · ${cards.length}</b>${cards.map(d=>btn('detail',esc(d.name)+'<small>'+esc(d.event)+'</small>',d.id)).join('')}</section>`}).join('')+'</div>'}).join('')+'</div>'
- if(page==='tasks')html=tasks(ds).map(t=>`<div class="task">${btn('detail',esc(t.title)+'<small>'+esc(t.d.name)+'</small>',t.d.id)}<span class="tag ${due(t)?'urgent':''}">${fmt(t.at)}</span>${btn('done','تمت',t.d.id+'|'+t.id,'soft')}</div>`).join('')
+ if(page==='pipe'&&ds.length)html='<div class="lanes">'+[...new Set(ds.map(d=>d.pipeline))].map(p=>{const list=ds.filter(d=>d.pipeline===p);return '<h4>'+esc(p||'مسار الفريق')+'</h4><div class="track">'+list[0].steps.map(s=>{const cards=list.filter(d=>d.stageId===s.id);return `<section><b>${esc(s.label)} · ${cards.length}</b>${cards.map(d=>btn('detail',esc(d.name)+'<small>'+esc(d.event)+'</small>'+workLabel(d),d.id)).join('')}</section>`}).join('')+'</div>'}).join('')+'</div>'
+ if(page==='tasks')html=tasks(ds).map(t=>`<div class="task">${btn('detail',esc(t.title)+'<small>'+esc(t.d.name)+'</small>'+workLabel(t.d),t.d.id)}<span class="tag ${due(t)?'urgent':''}">${fmt(t.at)}</span>${btn('done','تمت',t.d.id+'|'+t.id,'soft')}</div>`).join('')
  $('#list').innerHTML=html||'<p class="empty">مفيش سجلات هنا حاليًا</p>'
 }
 async function members(b){
@@ -200,6 +214,7 @@ async function members(b){
  const people=rows.filter(m=>m.status===status)
  return '<section class="membersGroup"><h3>'+title+' <span>'+people.length+'</span></h3>'+(
  people.map(m=>'<div class="memberRow"><div><strong>'+esc(m.name)+'</strong><small dir="ltr">'+esc(m.email)+'</small></div><div class="bar">'+
+ (!demo&&!user.local?btn('memberWork','نشاط العضو',m.id,'soft'):'')+
  (status!=='approved'?btn('approve',status==='blocked'?'إعادة تفعيل':'قبول',m.id,'primary'):'')+
  (status!=='blocked'?btn('block',status==='approved'?'سحب الصلاحية':'رفض',m.id,'soft'):'')+
  '</div></div>').join('')||'<p>'+empty+'</p>')+'</section>'
@@ -212,7 +227,7 @@ function modal(title,body){
 }
 function detail(id){
  const d=data.deals.find(x=>x.id===id)
- modal(d.name,`${badge(d)}<p>${esc([d.event,d.kind,...d.people].join(' · '))}</p><p class="text">${esc(d.desc)}</p>${btn('add','تحديث الصفقة',id,'primary')}<h3>المتابعات</h3>${d.tasks.map(t=>'<p>'+esc(t.title)+' · '+fmt(t.at)+'</p>').join('')||'لا توجد مهام'}<h3>سجل الملاحظات</h3>${d.logs.map(l=>'<article><small>'+fmt(l.at)+'</small><p class="text">'+esc(l.text)+'</p></article>').join('')||'لا توجد ملاحظات'}`)
+ modal(d.name,`${badge(d)}${workLabel(d,true)}${user.admin&&!demo&&!user.local?btn('assign','تعيين مسؤول الصفقة','deals:'+id,'soft'):''}<p>${esc([d.event,d.kind,...d.people].join(' · '))}</p><p class="text">${esc(d.desc)}</p>${btn('add','تحديث الصفقة',id,'primary')}<h3>المتابعات</h3>${d.tasks.map(t=>'<p>'+esc(t.title)+' · '+fmt(t.at)+'</p>').join('')||'لا توجد مهام'}${workHistory(d)}<h3>سجل الملاحظات</h3>${d.logs.map(l=>'<article><small>'+fmt(l.at)+'</small><p class="text">'+esc(l.text)+'</p></article>').join('')||'لا توجد ملاحظات'}`)
 }
 function editor(id='',ask=false){
  const ds=scope()
@@ -345,6 +360,7 @@ function teamKeyControls(){
 }
 async function click(a,v,button){
  if(['password','changePassword','inbox','acceptChange','denyChange','assign','assignSave'].includes(a))return adminAction(a,v)
+ if(a==='activity'||a==='memberWork')return activity(v)
  if(a==='aiSettings'&&canUseKey()){
  await refreshAI()
  if(!user)return
@@ -452,7 +468,7 @@ async function click(a,v,button){
  if(a==='done'){
  const [id,task]=v.split('|')
  if(!confirm('إرسال طلب إتمام المهمة للإدارة؟'))return
- await api('done',{id,task,confirmed:true})
+ await api('done',{id,task,taskTitle:data.deals.find(d=>d.id===id)?.tasks.find(t=>t.id===task)?.title||'',confirmed:true})
  }else if(a==='save'){
  if(recording||$('[data-act=voice]').disabled)throw Error('استني انتهاء التسجيل')
  const d=scope().find(d=>d.id===$('#deal').value)
@@ -509,7 +525,7 @@ function responsible(type,item){
  return a?.name||(item.owner?'مسؤول HubSpot رقم '+item.owner:'غير معيّن')
 }
 function contactLabel(d){
- if(!d.personIds)return esc(d.people.join('، ')||d.kind)
+ if(!d.personIds||!user.local)return esc(d.people.join('، ')||d.kind)
  return d.personIds.map(id=>data.persons.find(p=>p.id===id)).filter(Boolean).map(p=>esc(p.name)+' · '+esc(responsible('contacts',p))).join('<br>')||esc(d.kind)
 }
 function directory(){
@@ -526,21 +542,57 @@ function directory(){
  return html?'<section class="membersGroup"><h3>'+title+'</h3>'+html+'</section>':''
  }).join('')
 }
-function reviewText(p){
+function reviewText(p,past=false){
+ p=Object.fromEntries(Object.entries(p).filter(([,value])=>typeof value==='string'))
  const deal=data.deals.find(d=>d.id===p.id)
  const pipe=data.pipes?.find(x=>x.id===p.pipeline)
  const stage=(deal?.steps||pipe?.steps||[]).find(s=>s.id===p.stage)?.label||p.stage
  return [({save:'تحديث صفقة',create:'إضافة صفقة',done:'إتمام مهمة',newEvent:'إضافة إيفنت للفريق'})[p.action],
  p.id&&((deal?.name||'صفقة')+' #'+p.id),p.name,p.event||deal?.event,p.kind,deal?.people.join('، '),
  p.company&&(data.orgs.find(c=>c.id===p.company)?.name||p.company),pipe?.name,
- deal?.stage&&'المرحلة الحالية · '+deal.stage,stage&&'المرحلة المطلوبة · '+stage,p.task&&((deal?.tasks.find(t=>t.id===p.task)?.title||'مهمة')+' #'+p.task),
+ past?(p.before&&'المرحلة وقت الطلب · '+(deal?.steps.find(x=>x.id===p.before)?.label||p.before)):deal?.stage&&'المرحلة الحالية · '+deal.stage,stage&&'المرحلة المطلوبة · '+stage,p.task&&((deal?.tasks.find(t=>t.id===p.task)?.title||p.taskTitle||'مهمة')+' #'+p.task),
  p.due&&'المتابعة · '+fmt(p.due),p.note,p.desc].filter(Boolean).join('\n')
+}
+function adminEvent(e){
+ const status={pending:'معلّق',approved:'مقبول',blocked:'موقوف'}
+ if(e.action==='assign'){
+ const [type,id]=e.target.split(':')
+ const entries={contacts:data.persons,companies:data.orgs,deals:data.deals}[type]
+ const label=entries?.find(x=>x.id===id)?.name||e.target
+ return 'تغيير مسؤول '+label+' · من '+(e.previous||'غير معيّن')+' إلى '+(e.subject||'غير معيّن')
+ }
+ if(e.action==='member')return 'صلاحية '+e.target+' · من '+status[e.previous]+' إلى '+status[e.subject]
+ return ({key_insert:'إضافة مفتاح ',key_update:'استبدال مفتاح ',key_delete:'إزالة مفتاح '})[e.action]+service(e.target)
+}
+async function activity(member=''){
+ const {requests,events}=await api('activity')
+ const items=requests.filter(r=>!member||r.author===member).map(r=>{
+ const author=r.author_name||r.relay_members?.name||'غير مسجّل'
+ const p=r.payload,body=reviewText(p,true)
+ const decision=r.reviewed_at?(r.reviewer_name||'اسم المراجع غير مسجّل')+' · '+fmt(r.reviewed_at):''
+ const line=author+' · '+actions[p.action]
+ const email=user.admin?r.relay_members?.email:''
+ return {at:r.reviewed_at||r.created_at,status:r.status,search:[line,email,body,decision,states[r.status],r.result_id].join(' '),
+ html:'<article class="review"><span class="tag">'+esc(states[r.status])+'</span><p><strong>'+esc(line)+'</strong></p><small>'+esc(email||'')+' · أرسل الطلب '+fmt(r.created_at)+'</small><p class="text">'+esc(body)+(r.result_id?' #'+esc(r.result_id):'')+'</p>'+(decision?'<small>المراجعة · '+esc(decision)+'</small>':'')+'</article>'}
+ })
+ for(const e of events.filter(e=>!member||e.actor===member)){
+ const line=adminEvent(e),name=e.actor_name||'غير مسجّل'
+ items.push({at:e.at,status:'admin',search:name+' '+line,html:'<article class="review"><strong>'+esc(name)+'</strong><small>'+fmt(e.at)+'</small><p>'+esc(line)+'</p></article>'})
+ }
+ items.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))
+ modal(member?'نشاط العضو':user.admin?'سجل نشاط الفريق':'سجل طلباتي','<label>بحث بالاسم أو الصفقة أو التعديل<input type="search" id="activitySearch"></label><label>الحالة<select id="activityState">'+opt('','الكل','')+Object.entries(states).map(([k,v])=>opt(k,v,'')).join('')+(user.admin?opt('admin','إجراءات الإدارة',''):'')+'</select></label><div id="activityRows"></div>')
+ const draw=()=>{
+ const q=normalize($('#activitySearch').value),status=$('#activityState').value
+ const rows=items.filter(r=>(!status||r.status===status)&&normalize(r.search).includes(q))
+ $('#activityRows').innerHTML='<small>عدد النتائج · '+rows.length+'</small>'+rows.map(r=>r.html).join('')
+ }
+ $('#activitySearch').oninput=draw;$('#activityState').onchange=draw;draw()
 }
 async function inbox(){
  const rows=await api('changes')
  modal(user.admin?'مراجعة التعديلات':'طلباتي المعلقة',rows.map(r=>{
  const pending=r.status==='pending',p=r.payload
- return '<article class="review"><strong>'+esc(r.relay_members?.name)+' · '+esc(r.relay_members?.email)+'</strong><small>'+fmt(r.created_at)+'</small><p class="text">'+esc(reviewText(p))+'</p>'+
+ return '<article class="review"><strong>بعت الطلب · '+esc(r.author_name||r.relay_members?.name)+' · '+esc(r.relay_members?.email)+'</strong><small>'+fmt(r.created_at)+'</small><p class="text">'+esc(reviewText(p))+'</p>'+
  (pending&&user.admin?'<div class="bar">'+btn('acceptChange',p.action==='newEvent'?'تأكيد إضافة الإيفنت':'تأكيد وإرسال لـ HubSpot',r.id,'primary')+btn('denyChange','رفض',r.id,'soft')+'</div>':'<small>'+(pending?'في انتظار الإدارة':r.status==='sending'?'جاري الإرسال أو التحقق':'راجعي السجل يدويًا قبل إعادة الطلب')+'</small>')+'</article>'
  }).join('')||'<p>مفيش تعديلات في انتظار المراجعة.</p>')
 }
@@ -555,8 +607,8 @@ async function adminAction(a,v){
  if(a==='assign'){
  const rows=[user,...(await api('members')).filter(x=>x.status==='approved')]
  const current=data.assignments?.find(x=>x.target===v)?.member
- const item=(v.startsWith('contacts:')?data.persons:data.orgs).find(x=>x.id===v.split(':')[1])
- modal('مسؤول التواصل · '+item.name,'<label>عضو الفريق<select id="memberChoice">'+opt('','بدون تعيين',current)+rows.map(m=>opt(m.id,m.name+' • '+m.email,current)).join('')+'</select></label><small>تعيين داخلي في الفريق. لا يغيّر مالك السجل في HubSpot.</small>'+btn('assignSave','تأكيد التعيين',v,'primary'))
+ const item=(v.startsWith('deals:')?data.deals:v.startsWith('contacts:')?data.persons:data.orgs).find(x=>x.id===v.split(':')[1])
+ modal((v.startsWith('deals:')?'مسؤول الصفقة · ':'مسؤول التواصل · ')+item.name,'<label>عضو الفريق<select id="memberChoice">'+opt('',v.startsWith('deals:')?'استخدام مسؤولي جهات الاتصال':'بدون تعيين',current)+rows.map(m=>opt(m.id,m.name+' • '+m.email,current)).join('')+'</select></label><small>تعيين داخلي في الفريق. لا يغيّر مالك السجل في HubSpot.</small>'+btn('assignSave','تأكيد التعيين',v,'primary'))
  return
  }
  if(a==='assignSave'){

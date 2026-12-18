@@ -140,6 +140,28 @@ test('encrypted team keys work immediately, validate before replacement and neve
  assert.deepEqual(await teamKeys(db),{})
  }finally{global.fetch=original;if(master===undefined)delete process.env.RELAY_AI_MASTER;else process.env.RELAY_AI_MASTER=master}
 })
+import {leadWork} from './public/work.js'
+test('lead owner, linked contacts, author and contributor are independent',()=>{
+ const data={assignments:[{target:'contacts:3',name:'A',member:'1'},{target:'companies:2',name:'B',member:'2'}],credits:[{target:'deals:7',action:'save',actor_name:'Y'},{target:'deals:7',action:'create',actor_name:'Z'}]}
+ const deal={id:'7',ids:['2'],personIds:['3']}
+ assert.deepEqual(leadWork(deal,data).owners,['A','B'])
+ data.assignments.push({target:'deals:7',name:'C',member:'3'})
+ const result=leadWork(deal,data)
+ assert.deepEqual(result.owners,['C'])
+ assert.equal(result.added,'Z')
+ assert.equal(result.last.actor_name,'Y')
+ assert.equal(leadWork({id:'8'},data).history.length,0)
+})
+test('activity restricts internal events and pages through request history',async()=>{
+ const calls=[]
+ const db=async(table,q)=>{calls.push(table);return q.endsWith('offset=0')?Array(500).fill({}):[]}
+ const result=await workflow({action:'activity'},{db,admin:false})
+ assert.equal(result.requests.length,500)
+ assert.deepEqual(calls,['relay_changes','relay_changes'])
+ assert.equal(await request('activity','pending'),403)
+ await workflow({action:'activity'},{db,admin:true})
+ assert.ok(calls.includes('relay_activity'))
+})
 test('guest cannot access CRM',async()=>assert.equal(await request('board','pending',''),401))
 test('pending or revoked member cannot read, write or invoke AI',async()=>{
  for(const s of ['pending','blocked'])for(const a of ['save','board','ask','audio','done'])assert.equal(await request(a,s),403)
