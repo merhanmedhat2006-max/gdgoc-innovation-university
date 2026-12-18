@@ -1,0 +1,206 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {questions,group,cairoTime,match} from './public/core.js'
+import handler from './api/team.js'
+import {update} from './lib/crm.js'
+const d={name:'مدار',people:['نور'],companies:[],stage:'New',event:'A',logs:[],tasks:[]}
+test('Cairo DST',()=>{
+ assert.equal(cairoTime('2026-12-19T10:00'),'2026-12-19T08:00:00.000Z')
+ assert.equal(cairoTime('2026-07-19T10:00'),'2026-07-19T07:00:00.000Z')
+})
+test('ambiguous people remain separate',()=>assert.equal(match('كلمت نور',[d,{...d,event:'B'}]).length,2))
+test('no response and slots filled are not new leads',()=>{
+ for(const stage of ['Approved - Slots Filled','Declined / No Response','Confirmed'])assert.equal(group({...d,stage}),'closed')
+ assert.equal(group(d),'new')
+})
+test('personal and team reports differ',()=>{
+ const ds=[{...d,logs:[{at:new Date(),by:'other'}]}]
+ assert.doesNotMatch(questions('أنا كلمت مين النهارده',ds,'me'),/مدار/)
+ assert.match(questions('التيم كلم مين النهارده',ds,'me'),/مدار/)
+})
+Object.assign(process.env,{SUPABASE_URL:'https://test.invalid',SUPABASE_ANON_KEY:'fake',SUPABASE_SERVICE_ROLE_KEY:'fake',ADMIN_EMAIL:'admin@example.org',ADMIN_USER_ID:'123',HUBSPOT_TOKEN:'fake'})
+async function request(action,status,token='test',email='u@example.org'){
+ const old=global.fetch
+ let n=0
+ global.fetch=async url=>{
+ assert.ok(url.startsWith('https://test.invalid/'))
+ return Response.json([{email,app_metadata:{relay_owner:email==='admin@example.org'},email_confirmed_at:'yes',id:'123'},[{email,status,id:'123'}],[]][n++])
+ }
+ const res={setHeader(){},status(s){this.code=s;return this},code:200,json(x){this.result=x}}
+ try{await handler({method:'POST',body:{action},headers:{'content-type':'application/json','x-relay':'1',cookie:'relay='+token}},res);return res.code}finally{global.fetch=old}
+}
+test('guest cannot access CRM',async()=>assert.equal(await request('board','pending',''),401))
+test('pending or revoked member cannot read, write or invoke AI',async()=>{
+ for(const s of ['pending','blocked'])for(const a of ['save','board','ask','audio','done'])assert.equal(await request(a,s),403)
+})
+test('only admin can review requests',async()=>{
+ assert.equal(await request('members','approved'),403)
+ assert.equal(await request('members','pending','t','admin@example.org'),200)
+})
+test('validates stage then writes associated note, stage and reminder',async()=>{
+ const old=global.fetch,writes=[]
+ global.fetch=async (url,opts)=>{
+ if(opts.body){writes.push(JSON.parse(opts.body));return Response.json({properties:writes.at(-1).properties})}
+ return Response.json(url.includes('pipelines')?{stages:[{id:'next'}]}:{properties:{dealstage:'old',pipeline:'p',hubspot_owner_id:'1'}})
+ }
+ try{
+ const b={id:123,before:'old',stage:'next',note:'test',due:new Date(Date.now()+86400000).toISOString()}
+ await assert.rejects(update({...b,before:'stale'},{}))
+ await assert.rejects(update({...b,stage:'invalid'},{}))
+ assert.equal(writes.length,0)
+ await update(b,{id:'123',name:'member'})
+ assert.equal(writes[0].associations[0].types[0].associationTypeId,214)
+ assert.equal(writes[1].properties.dealstage,'next')
+ assert.equal(writes[2].properties.hs_task_reminders,String(Date.parse(b.due)-900000))
+ }finally{global.fetch=old}
+})
+test('does not report success on an unconfirmed stage change',async()=>{
+ const old=global.fetch
+ global.fetch=async (url,opts)=>Response.json(url.includes('pipelines')?{stages:[{id:'next'}]}:{properties:{dealstage:'old',pipeline:'p'}})
+ try{
+ await assert.rejects(update({id:12,before:'old',stage:'next',note:'Call'}, {id:'a',name:'b'}), e=>e.status===409)
+ }finally{global.fetch=old}
+})
+import {createDeal} from './lib/crm.js'
+test('create a new deal in selected event with company and stage',async()=>{
+ const old=global.fetch, writes=[]
+ global.fetch=async(url,opts)=>{
+ if(opts.body){writes.push(JSON.parse(opts.body));return Response.json({id:'11'})}
+ return Response.json({stages:[{id:'new'}]})
+ }
+ try{
+ const b={name:'Example',event:'Spring',stage:'new',company:'12',pipeline:'default',kind:'Sponsor'}
+ await assert.rejects(createDeal({...b,stage:'unknown'}))
+ await assert.rejects(createDeal({...b,event:''}))
+ assert.equal(writes.length,0)
+ assert.equal((await createDeal(b)).id,'11')
+ assert.equal(writes[0].properties.event_name,'Spring')
+ assert.equal(writes[0].associations[0].to.id,'12')
+ assert.equal(writes[0].properties.dealstage,'new')
+ }finally{global.fetch=old}
+})
+test('pending member cannot create deals or events',async()=>{
+ for(const action of ['create','newEvent'])assert.equal(await request(action,'pending'),403)
+})
+import {draft,category} from './public/egypt.js'
+import {preview} from './public/demo.js'
+test('Egyptian draft keeps the board unchanged until confirmation',()=>{
+ const {deals}=preview('board',{})
+ const row=deals.find(d=>d.people.includes('نور'))
+ const before=structuredClone(row)
+ const result=draft('كلمت نور وبعت العرض وهتابع بكرة الساعة ٣ ونص العصر',deals,'',new Date('2026-12-18T10:00Z'))
+ assert.deepEqual(result,{id:row.id,stage:'2',due:'2026-12-19T15:30'})
+ assert.deepEqual(row,before)
+ assert.equal(draft('كلمت نور ومردوش',deals).stage,'')
+ assert.equal(draft('كلمت نور',deals,'1').id,'')
+ assert.equal(draft('كلمت نور وهتابع بكرة الساعة ٣',deals).due,'')
+ assert.equal(draft('كلمت نور',deals.concat({...row,id:'another'})).id,'')
+})
+test('each outreach category has a separate preview',()=>{
+ const {deals}=preview('board',{})
+ assert.deepEqual([...new Set(deals.map(category))].sort(),['Company','Speaker','Sponsor'])
+})
+import {narrate} from './lib/crm.js'
+test('approved member still needs explicit confirmation to save',async()=>{
+ assert.equal(await request('save','approved'),409)
+ for(const a of ['access','members'])assert.equal(await request(a,'approved'),403)
+ for(const status of ['pending','blocked'])for(const a of ['speak','parse','create','newEvent','members'])assert.equal(await request(a,status),403)
+})
+test('only a verified admin can grant, revoke and restore access',async()=>{
+ const old=global.fetch,id='00112233-4455-6677-8899-aabbccddeeff'
+ let verified=false,status='pending',email='admin@example.org'
+ global.fetch=async (url,opts)=>{
+  assert.ok(url.startsWith('https://test.invalid/'))
+  if(url.endsWith('/auth/v1/user'))return Response.json({id:'123',email,app_metadata:{relay_owner:email==='admin@example.org'},email_confirmed_at:verified?'yes':null})
+  if(url.endsWith('eq.123'))return Response.json([{id:'123',email,status:'approved'}])
+  if(opts.method==='PATCH'){assert.ok(url.endsWith('eq.'+id));status=JSON.parse(opts.body).status;return Response.json([{id,status}])}
+  return Response.json([{id,status}])
+ }
+ async function review(next){
+  const res={setHeader(){},code:200,status(s){this.code=s;return this},json(x){this.data=x}}
+  await handler({method:'POST',headers:{cookie:'relay=x','content-type':'application/json','x-relay':'1'},body:{action:'access',id,status:next}},res)
+  return res
+ }
+ try{
+  assert.equal((await review('approved')).code,403)
+  verified=true
+  for(const s of ['approved','blocked','approved'])assert.equal((await review(s)).data[0].status,s)
+  email='member@example.org'
+  assert.equal((await review('blocked')).code,403)
+  assert.equal(status,'approved')
+ }finally{global.fetch=old}
+})
+test('speech uses only the supplied reply and never sends CRM credentials',async()=>{
+ const old=global.fetch
+ Object.assign(process.env,{GEMINI_API_KEY:'fake-speech',GEMINI_TTS_MODEL:'test',GEMINI_PRIVATE_DATA:'disabled'})
+ try{
+  await assert.rejects(narrate('أهلاً'),{status:403})
+  process.env.GEMINI_PRIVATE_DATA='enabled'
+  global.fetch=async (url,opts)=>{
+   assert.equal(url,'https://generativelanguage.googleapis.com/v1beta/interactions')
+   const body=JSON.parse(opts.body)
+   assert.equal(body.store,false)
+   assert.equal(body.input[0].content[0].text,'أهلاً')
+   assert.doesNotMatch(opts.body,/fake|records|notes/)
+   return Response.json({steps:[{type:'model_output',content:[{type:'audio',data:'UklGRg=='}]}]})
+  }
+  assert.deepEqual(await narrate('أهلاً'),{audio:'UklGRg=='})
+ }finally{global.fetch=old}
+})
+test('signup never sends confirmation when auto-confirm is disabled',async()=>{
+ const old=global.fetch
+ let calls=[]
+ global.fetch=async url=>{calls.push(url);return Response.json({mailer_autoconfirm:false})}
+ const res={setHeader(){},status(code){this.code=code;return this},json(){}}
+ try{
+ await handler({method:'POST',headers:{'content-type':'application/json','x-relay':'1'},body:{action:'signup',email:'user@example.org',password:'test123456789'}},res)
+ assert.equal(res.code,503)
+ assert.deepEqual(calls,['https://test.invalid/auth/v1/settings'])
+ }finally{global.fetch=old}
+})
+import {workflow} from './lib/reviews.js'
+test('only administrator approval sends a queued CRM change once',async()=>{
+ const old=global.fetch
+ const id='12345678-1111-4222-8888-111111111111'
+ let request,writes=0,reads=0
+ const db=async(table,path,options)=>{
+  if(table==='relay_members')return [{id:'member',name:'Test',status:'approved'}]
+  assert.equal(table,'relay_changes')
+  if(options.method==='POST'){request={...options.body,author:'member',status:'pending'};return}
+  if(!path.endsWith('eq.'+request.status))return []
+  Object.assign(request,options.body);return [structuredClone(request)]
+ }
+ global.fetch=async(url,opts)=>{
+  if(opts.method==='GET'){reads++;return Response.json({properties:{dealstage:'a'}})}
+  writes++;return Response.json({id:'123'})
+ }
+ try{
+ const review={action:'review',id,decision:'accept',confirmed:true}
+ const save={action:'save',id:'9',before:'a',stage:'a',note:'Test',confirmed:true,author:'spoof'}
+ await workflow(save,{db,admin:false})
+ assert.equal(request.payload.author,undefined)
+ await assert.rejects(workflow(review,{db,admin:false}),{status:403})
+ await assert.rejects(workflow({...review,confirmed:false},{db,admin:true}),{status:409})
+ await workflow({...review,decision:'reject'},{db,admin:true})
+ assert.equal(writes+reads,0)
+ await workflow(save,{db,admin:true})
+ assert.equal(writes+reads,0)
+ await workflow(review,{db,admin:true})
+ assert.equal(request.status,'sent')
+ await assert.rejects(workflow(review,{db,admin:true}),{status:409})
+ assert.equal(writes,1)
+ }finally{global.fetch=old}
+})
+test('member cannot assign people or push deals, tasks or events directly',async()=>{
+ const db=async()=>{throw Error('should not write')}
+ await assert.rejects(workflow({action:'assign'},{admin:false,db}),{status:403})
+ for(const action of ['save','create','done','newEvent'])await assert.rejects(workflow({action},{admin:false,db}),{status:409})
+})
+test('Egyptian negations never move a deal and dialect times work',()=>{
+ const {deals}=preview('board',{})
+ for(const text of ['لسه مكلمناش نور','ما بعتش العرض لنور','مكلمتش نور','مش هكلم نور'])assert.equal(draft(text,deals,'2').stage,'')
+ const r=draft('اتصلت بنور وهتابع بكرا الساعة ثلاثة العصر',deals,'',new Date('2026-12-18T10:00Z'))
+ assert.equal(r.id,'2')
+ assert.equal(r.due,'2026-12-19T15:00')
+})
+

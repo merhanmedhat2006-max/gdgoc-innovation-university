@@ -1,0 +1,14 @@
+{
+  "name": "relay-team",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env.local server.js",
+    "test": "node --test test.js",
+    "check:hubspot": "node --env-file-if-exists=.env.local check.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

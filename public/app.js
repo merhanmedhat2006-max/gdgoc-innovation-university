@@ -1,0 +1,450 @@
+import {today,group,questions,cairoTime,normalize} from './core.js'
+import {preview} from './demo.js'
+const $=s=>document.querySelector(s),root=$('#root'),panel=$('#panel')
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
+import {available,infer,transcribe} from './client-ai.js'
+import {draft,category,stageFor,localIntent,clean} from './egypt.js'
+let kind='',spoken=true
+const kinds={'':'الكل',Speaker:'سبيكر',Sponsor:'سبونسر',Company:'شركات'}
+let bank,currentAudio,voiceVersion=0
+function responseClip(text){
+ if(text.includes('معاكي'))return 'welcome'
+ if(text.includes('اختاري الصفقة'))return 'choose'
+ if(text.includes('راجعي التفاصيل')){
+  if(/proposal|offer sent|ارسال العرض/i.test(text))return 'proposal'
+  return /[0-9]{2}:[0-9]{2}/.test(text)?'follow':'draft'
+ }
+ if(text.includes('مفيش'))return 'none'
+ if(text.includes('متابعات مستحقة'))return 'tasks'
+ if(text.includes('لسه ما بدأناش'))return 'remaining'
+ if(text.includes('النهارده')&&!text.includes('اسألي'))return 'today'
+ return 'help'
+}
+function silence(){
+ voiceVersion++
+ currentAudio?.pause()
+ currentAudio=null
+ window.speechSynthesis?.cancel()
+}
+async function speak(text,clip=responseClip(text)){
+ if(!spoken||!text)return
+ silence()
+ const version=voiceVersion
+ if(user?.ai&&user.tts){
+ try{
+ const {audio}=await api('speak',{text:text.slice(0,500)})
+ if(version!==voiceVersion)return
+ currentAudio=new Audio('data:audio/wav;base64,'+audio)
+ await currentAudio.play()
+ return
+ }catch{
+ if(version!==voiceVersion)return
+ toast('صوت Gemini مش متاح، هجرب صوت الجهاز')
+ }
+ }
+ try{
+ bank??=await (await fetch('/voice.json')).json()
+ if(version!==voiceVersion)return
+ currentAudio=new Audio('data:audio/mpeg;base64,'+bank[clip])
+ await currentAudio.play()
+ }catch{browserSpeech(text)}
+}
+function browserSpeech(text){
+ if(!spoken||!window.speechSynthesis)return
+ speechSynthesis.cancel()
+ const msg=new SpeechSynthesisUtterance(text.slice(0,800))
+ msg.lang='ar-EG'
+ const voices=speechSynthesis.getVoices()
+ const voice=voices.find(v=>v.lang==='ar-EG')||voices.find(v=>v.lang.startsWith('ar'))
+ if(voice)msg.voice=voice
+ msg.onerror=e=>{if(!['canceled','interrupted'].includes(e.error))toast('الصوت مش متاح على الجهاز ده')}
+ speechSynthesis.speak(msg)
+}
+let chat=[]
+let user,data,demo=false,page='home',event='',filter='all',query='',timer,recording,busy=false,revision=0
+const paths={home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',org:'M4 21V4h11v17M15 10h5v11M2 21h20M8 8h3M8 12h3M8 16h3',pipe:'M3 4h18v16H3z M9 4v16M15 4v16',tasks:'M5 17h14l-1-3V9a6 6 0 0 0-12 0v5z M10 21h4',team:'M15 21v-2a6 5 0 0 0-12 0v2 M13 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M17 4q6 3 0 7 M17 15q5 1 4 6',mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 10a7 7 0 0 0 14 0 M12 17v5 M9 22h6',ask:'M10 3l2.5 7L20 13l-7.5 2.5L10 23l-2.5-7.5L1 13l6.5-3z M19 2v6 M16 5h6',sync:'M20 9a8 8 0 1 0 0 7M20 3v6h-6',add:'M12 4v16M4 12h16'}
+const icon=k=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`
+const btn=(a,label,v='',cls='')=>`<button type="button" class="${cls}" data-act="${a}" data-v="${esc(v)}">${paths[a]?icon(a):''}${label}</button>`
+const brand='<div class="brand" dir="ltr"><img src="/mark.svg" width="46" alt=""><div>GDGOC <small>Innovation University</small></div></div>'
+const opt=(id,text,value)=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(text)}</option>`
+const fmt=t=>new Date(t).toLocaleString('ar-EG',{timeZone:'Africa/Cairo',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
+function toast(t){const el=panel.open?$('#msg'):$('#toast');el.textContent=t;clearTimeout(timer);timer=setTimeout(()=>el.textContent='',6500)}
+async function api(action,b={}){
+ if(demo)return preview(action,b)
+ const auth=sessionStorage.getItem('desktop')
+ const r=await fetch('/api/team',{method:'POST',headers:{...(auth?{Authorization:'Bearer '+auth}:{}),'Content-Type':'application/json','X-Relay':'1'},body:JSON.stringify({...b,action})})
+ const x=await r.json()
+ if(!r.ok){if((r.status===401||r.status===403&&!['parse','audio','ask','speak'].includes(action))&&user){clear();login()}throw Error(x.error)}
+ return x
+}
+function clear(){kind="";spoken=true;silence();chat=[];revision++;panel.close();user=data=null;event=query='';filter='all';page='home';demo=false;$('#toast').textContent=''}
+function login(sign=false,desktopExpired=false){
+ if(desktopExpired){
+ root.innerHTML='<article class="wait">'+brand+'<h2>دي جلسة الجهاز المحلي</h2><a href="http://127.0.0.1:4180/">افتحي تسجيل دخول الفريق وطلب العضوية</a></article>'
+ return
+ }
+ root.innerHTML=`<section class="login"><article>${brand}<h1>${sign?'طلب انضمام للفريق':'أهلًا بيك في الفريق'}</h1><p>إدارة الشراكات والفعاليات</p><form id="auth">${sign?'<label>الاسم<input name="name" maxlength="60" required></label>':''}<label>البريد الإلكتروني<input dir="ltr" type="email" autocomplete="email" name="email" required></label><label>كلمة المرور<input dir="ltr" type="password" autocomplete="${sign?'new':'current'}-password" name="password" minlength="10" required></label><button class="primary">${sign?'إرسال الطلب':'تسجيل الدخول'}</button></form>${btn(sign?'login':'signup',sign?'عندي حساب بالفعل':'طلب انضمام للفريق')}${btn('demo','استكشاف نسخة تجريبية','', 'soft')}<p id="info">${sign?'طلبك هيوصل لإدارة GDG مباشرة. الدخول بعد الموافقة، من غير رسالة تأكيد.':''}</p></article><div class="splash"><div class="orbit">${icon('mic')}</div><h1>كل محادثة ليها خطوة جاية.</h1><p>اتكلم، سجّل اللي حصل، وافتكر ميعاد المتابعة.</p></div></section>`
+ $('#auth').onsubmit=async e=>{e.preventDefault();const submit=e.target.querySelector('button');submit.disabled=true;try{if(sign)await api('registrationReady');await api(sign?'signup':'login',Object.fromEntries(new FormData(e.target)));if(sign){login();$('#info').textContent='طلبك في انتظار موافقة إدارة GDG. بعد القبول سجّلي الدخول بنفس البيانات.'}else await start()}catch(err){toast(err.message)}finally{submit.disabled=false}}
+}
+async function start(){
+ const rev=revision
+ const me=await api('me')
+ if(rev!==revision)return
+ user=me
+ if(user.status!=='approved'){root.innerHTML=`<article class="wait">${brand}<h2>${user.status==='pending'?'طلبك في انتظار موافقة الإدارة':'الحساب غير متاح'}</h2>${btn('sync','تحقق من الحالة')}${btn('logout','خروج')}</article>`;return}
+ root.innerHTML='<article class="wait">بنحمّل بيانات الفريق…</article>'
+ try{data=await api('board')}catch(e){if(!user||revision!==rev)return;data={deals:[],orgs:[],error:e.message}}
+ if(rev===revision&&user)render()
+}
+const groups={all:'كل الصفقات',new:'لسه ما كلمناهمش',contacted:'تم التواصل',closed:'مغلقة',unknown:'تحتاج مراجعة',due:'متابعة مستحقة'}
+const pages={home:'نظرة عامة',org:'دليل التواصل',pipe:'مسار الصفقات',tasks:'المتابعات',team:'إدارة الفريق'}
+const byEvent=()=>data.deals.filter(d=>!event||d.event===event)
+const scope=()=>byEvent().filter(d=>!kind||category(d)===kind)
+const tasks=ds=>ds.flatMap(d=>d.tasks.map(t=>({...t,d}))).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
+const due=t=>today(new Date(t.at))<=today()
+const fits=(d,k)=>k==='all'||(k==='due'?d.tasks.some(due):group(d)===k)
+const initials=n=>`<i>${esc(n.slice(0,1))}</i>`
+function eventNames(){return [...new Set([...(data.events||[]),...data.deals.map(d=>d.event)])]}
+function eventForm(){
+ modal('إضافة إيفنت',`<label>اختاري إيفنت<select id="pickEvent">${opt('','كل الفعاليات',event)}${eventNames().map(n=>opt(n,n,event)).join('')}</select></label>${btn('pick','عرض الإيفنت','','soft')}<hr><label>اسم الإيفنت الجديد<input id="eventName" maxlength="100" placeholder="مثال — DevFest 2027"></label><small>${user.local?'اسم الإيفنت بيتحفظ على الجهاز وبيتسجل في HubSpot مع الصفقة الجديدة.':'بعد موافقة الإدارة، الإيفنت بيظهر في الفريق وبيوصل لـ HubSpot مع أول صفقة مرتبطة بيه.'}</small>${btn('storeEvent','حفظ الإيفنت','','primary')}`)
+}
+function dealForm(){
+ modal('إضافة ديل',`<label>اسم الصفقة<input id="newName" maxlength="160" placeholder="اسم الشركة أو عنوان الاتفاق"></label>
+ <label>الإيفنت<input id="newEvent" maxlength="100" list="eventOptions" value="${esc(event)}" placeholder="اختاري أو اكتبي اسم جديد"></label><datalist id="eventOptions">${eventNames().map(n=>opt(n,n,event)).join('')}</datalist>
+ <label>الشركة<select id="newOrg">${opt('','بدون شركة') }${data.orgs.map(c=>opt(c.id,c.name)).join('')}</select></label>
+ <label>نوع التواصل<select id="newType"><option value="">غير محدد</option><option>Sponsor</option><option>Speaker</option><option>Company</option></select></label>
+ <label>المسار<select id="newPipe">${data.pipes.map(p=>opt(p.id,p.name)).join('')}</select></label>
+ <label>المرحلة<select id="newStage"></select></label>
+ <label>تفاصيل اختيارية<textarea id="newDesc" maxlength="3000"></textarea></label>
+ ${btn('storeDeal',demo?'إضافة تجريبية':'إرسال للمراجعة','','primary')}`)
+ const refresh=()=>{$('#newStage').innerHTML=data.pipes.find(p=>p.id===$('#newPipe').value)?.steps.map(s=>opt(s.id,s.label)).join('')||''}
+ $('#newType').value=kind;$('#newPipe').onchange=refresh;refresh()
+}
+function chatLog(){return chat.map(m=>'<div class="bubble '+m.role+'">'+esc(m.text)+'</div>').join('')}
+function render(){
+ const ds=scope(),count=tasks(ds).filter(due).length
+ root.innerHTML=`<div class="shell"><aside>${brand}<nav>${Object.entries(pages).filter(([k])=>k!=='team'||user.admin).map(([k,v])=>btn(k,v,'',page===k?'active':'')).join('')}</nav><footer>${initials(user.name)}<div>${esc(user.name)}<small>${user.admin?'إدارة الفريق':'عضو'}</small></div>${btn('logout','خروج')}</footer></aside><section class="main">
+ <div class="compactBrand">${brand}</div><header><div><small class="syncState">${demo?'وضع تجريبي • غير متصل بـ HubSpot':data.error?'الاتصال غير متاح':'آخر مزامنة مع HubSpot • '+fmt(new Date())}</small><h1>${pages[page]}</h1></div><div class="bar"><select id="event" aria-label="الفعالية">${opt('','كل الفعاليات',event)}${eventNames().map(x=>opt(x,x,event)).join('')}</select>${btn('sync','تحديث')}${btn('tasks',String(count),'','bell')}${btn('logout','خروج','','mobile')}</div></header>
+ ${!data.error&&page!=='team'?`<div class="bar actions">${btn('createDeal',icon('add')+' إضافة ديل','','primary')}${btn('eventForm','＋ إضافة إيفنت','','soft')}${btn('ask','شات الفريق')}<small>${user.ai?'Gemini مفعّل':'مساعد مصري على جهازك'}</small></div>`:''}
+ ${!demo&&!user.local?'<div class="bar actions">'+btn('inbox',user.admin?'مراجعة التعديلات':'طلباتي المعلقة','','soft')+(user.admin?btn('password','تعيين كلمة المرور'):'')+'</div>':''}
+ ${data.error?'<article>'+esc(data.error)+'</article>':''}
+ ${page==='home'?`<section class="hero"><div><small>مساعد الفريق ✦</small><h2>إيه اللي حصل النهارده؟</h2><p>سجّل نتيجة المكالمة أو اسأل عن المتابعات الجاية.</p><div class="bar">${btn('mic','تسجيل تحديث','','lime')}${btn('ask','افتح الشات','','glass')}</div></div><div class="sound">${Array.from({length:33},(_,i)=>'<b style="height:'+Math.round(12+Math.abs(Math.sin(i*.55))*Math.sin(Math.PI*i/33)*95)+'px"></b>').join('')}</div></section>
+ <div class='bar categories'>${Object.entries(kinds).map(([k,label])=>btn('kind',label+' · '+byEvent().filter(d=>!k||category(d)===k).length,k,kind===k?'primary':'soft')).join('')}</div><section class="stats">${['all','new','contacted','closed','due'].map(k=>btn('filter',`<small>${groups[k]}</small><strong>${ds.filter(d=>fits(d,k)).length}</strong>`,k,filter===k?'chosen':'')).join('')}</section>`:''}
+ <section class="box"><div class="bar"><h3>${page==='home'?'صفقات الفريق':pages[page]}</h3>${page!=='team'?`<input type="search" id="search" placeholder="بحث باسم الشركة أو الشخص" value="${esc(query)}">${page==='home'?'<select id="filter">'+Object.entries(groups).map(([k,v])=>opt(k,v,filter)).join('')+'</select>':''}${btn('add','تحديث صفقة','','primary')}`:''}</div><div id="list"></div></section></section></div>`
+ $('#event').onchange=e=>{event=e.target.value;chat=[];render()}
+ if($('#search'))$('#search').oninput=e=>{query=e.target.value;list()}
+ if($('#filter'))$('#filter').onchange=e=>{filter=e.target.value;render()}
+ if(page==='team')members().catch(e=>toast(e.message));else list()
+}
+const badge=d=>`<span class="tag ${group(d)}">${esc(d.stage)}</span>`
+const row=d=>btn('detail',`<div class="who">${initials(d.name)}<div>${esc(d.name)}<small>${contactLabel(d)}</small></div></div><div>${esc(d.event)}<small>${esc(d.kind)}</small></div><div>${badge(d)}</div><div>${d.tasks.length?fmt(d.tasks[0].at):'—'}</div><span>‹</span>`,d.id,'row')
+function list(){
+ const hit=s=>normalize(s).includes(normalize(query)),ds=scope().filter(d=>hit([d.name,...d.companies,...d.people,d.kind,d.stage].join(' ')))
+ let html=''
+ if(page==='home'){
+ const rows=ds.filter(d=>fits(d,filter))
+ if(rows.length)html='<div class="row labels"><span>الصفقة / جهة الاتصال</span><span>الفعالية</span><span>المرحلة</span><span>المتابعة القادمة</span></div>'+rows.map(row).join('')
+ }
+ if(page==='org')html=directory()
+ if(page==='pipe'&&ds.length)html='<div class="lanes">'+[...new Set(ds.map(d=>d.pipeline))].map(p=>{const list=ds.filter(d=>d.pipeline===p);return '<h4>'+esc(p||'مسار الفريق')+'</h4><div class="track">'+list[0].steps.map(s=>{const cards=list.filter(d=>d.stageId===s.id);return `<section><b>${esc(s.label)} · ${cards.length}</b>${cards.map(d=>btn('detail',esc(d.name)+'<small>'+esc(d.event)+'</small>',d.id)).join('')}</section>`}).join('')+'</div>'}).join('')+'</div>'
+ if(page==='tasks')html=tasks(ds).map(t=>`<div class="task">${btn('detail',esc(t.title)+'<small>'+esc(t.d.name)+'</small>',t.d.id)}<span class="tag ${due(t)?'urgent':''}">${fmt(t.at)}</span>${btn('done','تمت',t.d.id+'|'+t.id,'soft')}</div>`).join('')
+ $('#list').innerHTML=html||'<p class="empty">مفيش سجلات هنا حاليًا</p>'
+}
+async function members(b){
+ const rows=await api(b?'access':'members',b)
+ if(page!=='team'||!user?.admin)return
+ const groups=[['pending','طلبات في انتظار الموافقة','مفيش طلبات جديدة'],['approved','أعضاء الفريق','لسه مفيش أعضاء مقبولين'],['blocked','طلبات مرفوضة وأعضاء موقوفين','مفيش حسابات موقوفة']]
+ $('#list').innerHTML=groups.map(([status,title,empty])=>{
+ const people=rows.filter(m=>m.status===status)
+ return '<section class="membersGroup"><h3>'+title+' <span>'+people.length+'</span></h3>'+(
+ people.map(m=>'<div class="memberRow"><div><strong>'+esc(m.name)+'</strong><small dir="ltr">'+esc(m.email)+'</small></div><div class="bar">'+
+ (status!=='approved'?btn('approve',status==='blocked'?'إعادة تفعيل':'قبول',m.id,'primary'):'')+
+ (status!=='blocked'?btn('block',status==='approved'?'سحب الصلاحية':'رفض',m.id,'soft'):'')+
+ '</div></div>').join('')||'<p>'+empty+'</p>')+'</section>'
+ }).join('')
+
+}
+function modal(title,body){
+ panel.innerHTML=`<header><h2>${esc(title)}</h2>${btn('close','✕')}</header>${body}<p id="msg" role="status"></p>`
+ if(!panel.open)panel.showModal()
+}
+function detail(id){
+ const d=data.deals.find(x=>x.id===id)
+ modal(d.name,`${badge(d)}<p>${esc([d.event,d.kind,...d.people].join(' · '))}</p><p class="text">${esc(d.desc)}</p>${btn('add','تحديث الصفقة',id,'primary')}<h3>المتابعات</h3>${d.tasks.map(t=>'<p>'+esc(t.title)+' · '+fmt(t.at)+'</p>').join('')||'لا توجد مهام'}<h3>سجل الملاحظات</h3>${d.logs.map(l=>'<article><small>'+fmt(l.at)+'</small><p class="text">'+esc(l.text)+'</p></article>').join('')||'لا توجد ملاحظات'}`)
+}
+function editor(id='',ask=false){
+ const ds=scope()
+ modal(ask?'اسأل مساعد الفريق':'تسجيل تحديث',`<small>${demo?'تجربة مؤقتة • من غير ربط خارجي بالـ CRM':ask?'الأسئلة حسب الإيفنت المختار. الشات للقراءة فقط.':'راجعي الصفقة والمرحلة قبل إرسال الطلب للإدارة. التوقيت بتوقيت القاهرة.'}</small>
+ ${ask?'<div class="bar">'+['أنا كلمت مين النهارده؟','مين لسه؟','إيه المتابعات؟'].map(q=>btn('quick',q,q,'soft')).join('')+'</div>':''}
+ <textarea id="text" maxlength="4000" placeholder="${ask?'اسألي عن الفريق أو الصفقات…':'كلمت '+esc(ds[0]?.people[0]||'الشركة')+' وبعت العرض وعايز أتابع بكرة الساعة ١٠ الصبح'}"></textarea>
+ <div class="bar">${demo&&!ask?btn('testModels','اختبار الموديلات'):''}${btn('speech',spoken?'إيقاف الرد الصوتي':'تشغيل الرد الصوتي')}${btn('voice',icon('mic')+' تسجيل صوتي') }${ask?btn('answer','اسأل','','primary'):btn('parse','فهم التحديث','','soft')}</div>
+ <small>${user.ai&&user.privateAudio?'Gemini بيستقبل التسجيل ونص الرد والتفاصيل اللازمة للتحليل. الحفظ بعد تأكيدك فقط.':'التفريغ بـ Whisper على جهازك. راجعي الاسم والميعاد قبل إرسال الطلب.'}</small>
+ ${ask?'<article class="text" id="answer">'+chatLog()+'</article>':`<label>الصفقة<select id="deal">${opt('','اختاري الصفقة',id)}${ds.map(d=>opt(d.id,d.name+' • '+d.event,id)).join('')}</select></label><label>المرحلة بعد التواصل<select id="stage"></select></label><label>متابعة اختيارية<input id="due" type="datetime-local"></label>${btn('save',demo?'حفظ تجريبي':'إرسال للمراجعة','','primary')}`}`)
+ if(!ask){$('#deal').onchange=()=>steps();steps()}
+}
+function steps(stage){
+ const d=scope().find(d=>d.id===$('#deal').value)
+ $('#stage').innerHTML=opt('','بدون تغيير'+(d?' • '+d.stage:''),'')+(d?.steps||[]).map(s=>opt(s.id,s.label,stage)).join('')
+}
+async function understand(ask){
+ const input=$('#text'),text=input.value.trim()
+ if(!text)throw Error('اكتبي أو سجلي الأول')
+ if(ask){
+ const quick=questions(text,scope(),user.id)
+ const simple=/^(انا كلمت مين النهارده|مين لسه|ايه المتابعات|الفريق كلم مين النهارده)[؟?]?$/i.test(normalize(text))
+ const answer=quick&&(simple||!user.ai)?quick:!user.ai?'اسألي عن تواصل النهارده أو المتابعات أو مين لسه.':(await api('ask',{text,event,kind})).answer
+ if(input===$('#text')&&panel.open){
+ speak(answer);chat.push({role:'human',text},{role:'bot',text:answer||'محتاج تفاصيل أكتر'})
+ chat=chat.slice(-30);$('#answer').innerHTML=chatLog();input.value='';$('#answer').scrollTop=$('#answer').scrollHeight
+ }
+ return
+ }
+ const selected=$('#deal'),chosen=selected.value
+ const local=draft(text,scope(),chosen)
+ let result=local,warning=''
+ if(!user.ai&&local.id&&!local.stage&&available('qwen')&&localIntent(text).intent==='none'&&!/مش|ما |مفيش|رفض|محدش|لسه|متغيرش|مردوش|ش |الغي|بكره|هكلم|هبعت/.test(clean(text))){
+ try{
+ const guess=await infer('qwen',text)
+ if((guess==='proposal'&&/بعت|ارسل|sent/.test(clean(text)))||(guess==='contacted'&&/تليفون|رنّ?يت|مكالمه|ناقشت|قابلت|call/.test(clean(text))))result={...local,stage:stageFor(scope().find(d=>d.id===local.id),guess)}
+ }catch{warning='استخدمت القواعد المحلية. '}
+ }
+ if(user.ai){
+ try{
+ const remote=await api('parse',{text,event,chosen,kind})
+ if(remote.id&&(!local.id||remote.id===local.id))result={...remote,due:local.due||remote.due}
+ }catch{warning='Gemini مش متاح، استخدمت التحليل المحلي. '}
+ }
+ if(input!==$('#text')||input.value.trim()!==text||selected.value!==chosen)return
+ const deal=scope().find(d=>d.id===result.id)
+ selected.value=deal?.id||''
+ steps(deal?result.stage:'')
+ $('#due').value=cairoTime(result.due)?result.due:''
+ const stage=deal?.steps.find(s=>s.id===result.stage)?.label
+ const summary=warning+(deal?[deal.name,stage||'بدون تغيير المرحلة',result.clarification,$('#due').value.replace('T',' '),'راجعي التفاصيل وابعتي الطلب للإدارة'].filter(Boolean).join('، '):'اختاري الصفقة يدويًا لتجنب خلط الأسماء')
+ toast(summary);speak(summary)
+}
+async function voice(button){
+ if(recording){recording.stop();return}
+ silence()
+ const input=$('#text')
+ const finish=async text=>{
+ if(input!==$('#text'))return;recording=null;button.textContent='تسجيل صوتي'
+ if(!panel.open||input!==$('#text'))return
+ if(!text)return toast('الصوت مش واضح، جربي تاني أو اكتبي')
+ input.value=(input.value+' '+text).trim()
+ try{await understand(!!$('#answer'))}catch(e){toast(e.message)}
+ }
+ if(!user.ai&&!available('whisper'))throw Error('استني لحد ما تحميل الصوت يخلص أو اكتبي التحديث')
+ if((available('whisper')||user.ai&&user.privateAudio)&&navigator.mediaDevices&&window.MediaRecorder){
+ const stream=await navigator.mediaDevices.getUserMedia({audio:true})
+ const release=()=>stream.getTracks().forEach(t=>t.stop())
+ if(input!==$('#text')||!panel.open){release();return}
+ try{
+ const rec=new MediaRecorder(stream,{audioBitsPerSecond:64000}),parts=[]
+ rec.ondataavailable=e=>parts.push(e.data)
+ rec.onstop=async()=>{
+ release();recording=null;button.textContent='جاري التفريغ…';button.disabled=true
+ if(!panel.open||input!==$('#text'))return
+ try{
+ const blob=new Blob(parts,{type:rec.mimeType})
+ if(available('whisper')){await finish(await transcribe(blob));return}
+ const reader=new FileReader()
+ const base64=await new Promise((ok,no)=>{reader.onload=()=>ok(reader.result.split(',')[1]);reader.onerror=no;reader.readAsDataURL(blob)})
+ const r=await api('audio',{data:base64,mime:rec.mimeType.split(';')[0]})
+ await finish(r.text)
+ }catch(e){button.textContent='تسجيل صوتي';toast(e.message)}finally{button.disabled=false}
+ }
+ rec.start();recording=rec;setTimeout(()=>{if(rec.state==='recording')rec.stop()},45000)
+ }catch(e){release();throw e}
+ }else{
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition
+ if(!Speech)throw Error('المتصفح مش بيدعم الإملاء. استخدمي الكيبورد أو فعّلي Gemini')
+ const rec=new Speech();rec.lang='ar-EG';let transcript=''
+ rec.onresult=e=>transcript=e.results[0][0].transcript
+ rec.onend=()=>finish(transcript);rec.start();recording=rec
+ }
+ button.textContent='● إنهاء التسجيل'
+}
+panel.onclose=()=>{silence();recording?.stop();recording=null;panel.innerHTML=''}
+async function click(a,v,button){
+ if(['password','changePassword','inbox','acceptChange','denyChange','assign','assignSave'].includes(a))return adminAction(a,v)
+ if(a==='close'){panel.close();return}
+ if(a==='demo'){clear();demo=true;return start()}
+ if(a==='logout'){try{await api('logout')}finally{sessionStorage.removeItem('desktop');clear();login()}return}
+ if(a==='signup'||a==='login')return login(a==='signup')
+ if(a==='sync')return page==='team'?members():start()
+ if(a==='kind'){kind=v;query='';filter='all';chat=[];render();return}
+ if(a in pages){kind='';chat=[];page=a;query='';filter='all';render();return}
+ if(a==='filter'){filter=v;list();$('#filter').value=v;document.querySelectorAll('.stats button').forEach(b=>b.classList.toggle('chosen',b.dataset.v===v));return}
+ if(a==='eventForm')return eventForm()
+ if(a==='createDeal')return dealForm()
+ if(a==='pick'||a==='storeEvent'||a==='storeDeal'){
+ let name=a==='pick'?$('#pickEvent').value:(a==='storeEvent'?$('#eventName'):$('#newEvent')).value.trim()
+ if(a!=='pick'&&!name)throw Error('اكتبي اسم الإيفنت')
+ name=eventNames().find(x=>normalize(x)===normalize(name))||name
+ if(a==='storeEvent'&&!eventNames().includes(name))await api('newEvent',{name,confirmed:true})
+ if(a==='storeDeal'){
+ const record={name:$('#newName').value.trim(),event:name,company:$('#newOrg').value,kind:$('#newType').value,stage:$('#newStage').value,pipeline:$('#newPipe').value,desc:$('#newDesc').value.trim()}
+ if(!record.name||!record.stage)throw Error('أكملي اسم الصفقة والمرحلة')
+ if(data.deals.some(d=>normalize(d.name)===normalize(record.name)&&d.event===name))throw Error('فيه صفقة بنفس الاسم في الإيفنت ده')
+ await api('create',{...record,confirmed:true})
+ }
+ if(!demo&&a==='storeEvent'&&eventNames().includes(name))throw Error('الإيفنت ده موجود بالفعل')
+ if(!demo&&a!=='pick'){panel.close();toast('الطلب في انتظار موافقة الإدارة');return}
+ panel.close();kind='';event=name;chat=[];filter='all';page='home';query=''
+ if(a==='pick')render();else{await start();toast(demo?'تمت الإضافة في المعاينة فقط':a==='storeDeal'?'اتسجلت الصفقة في HubSpot':'اتسجّل الإيفنت للفريق')}
+ return
+ }
+ if(a==='detail')return detail(v)
+ if(a==='approve'||a==='block'){if(confirm(a==='approve'?'السماح للعضو بالاطلاع على بيانات الفريق وإرسال طلبات تعديل؟':'تأكيد منع الوصول؟'))await members({id:v,status:a==='approve'?'approved':'blocked'});return}
+ if(a==='ask'||a==='add'||a==='mic'){if(data.error)throw Error(data.error);editor(v,a==='ask');if(a==='mic')await voice($('[data-act=voice]'));return}
+ if(a==='speech'){
+ 
+ spoken=!spoken
+ button.textContent=spoken?'إيقاف الرد الصوتي':'تشغيل الرد الصوتي'
+ if(spoken)speak($('#answer')&&chat.length?chat.at(-1).text:'معاكي، اتفضلي')
+ else silence()
+ return
+ }
+ if(a==='testModels'){
+ if(!available('whisper')||!available('qwen'))throw Error('استني لما تحميل الموديلات يخلص')
+ button.textContent='بنجرب التفريغ وفهم النص…'
+ try{
+ const voiceBank=await (await fetch('/voice.json')).json()
+ const sample=new Blob([Uint8Array.from(atob(voiceBank.test),c=>c.charCodeAt(0))],{type:'audio/mpeg'})
+ const transcript=await transcribe(sample)
+ const guess=await infer('qwen','اتصلت بنور')
+ if($('#text'))$('#text').value=transcript
+ toast('Whisper فرّغ التسجيل. تصنيف Qwen لجملة «اتصلت بنور» هو '+({contacted:'تم التواصل',proposal:'إرسال عرض',none:'غير محدد'})[guess])
+ }finally{button.textContent='اختبار الموديلات'}
+ return
+ }
+ if(a==='voice')return voice(button)
+ if(a==='quick')$('#text').value=v
+ if(['answer','quick','parse'].includes(a))return understand(a!=='parse')
+ if(a==='done'){
+ const [id,task]=v.split('|')
+ if(!confirm('إرسال طلب إتمام المهمة للإدارة؟'))return
+ await api('done',{id,task,confirmed:true})
+ }else if(a==='save'){
+ if(recording||$('[data-act=voice]').disabled)throw Error('استني انتهاء التسجيل')
+ const d=scope().find(d=>d.id===$('#deal').value)
+ if(!d)throw Error('اختاري صفقة')
+ const note=$('#text').value.trim(),due=cairoTime($('#due').value)
+ if($('#due').value&&(!due||Date.parse(due)<=Date.now()))throw Error('اختاري وقتًا صحيحًا في المستقبل')
+ if(!note&&!due)throw Error('أضيفي نتيجة المكالمة أو موعد متابعة')
+ const stage=$('#stage').value||d.stageId
+ if(!demo&&!confirm(['إرسال التحديث لمراجعة الإدارة',d.name+' • '+d.event,'المرحلة: '+(d.steps.find(s=>s.id===stage)?.label||d.stage),'المتابعة: '+(due?fmt(due):'بدون إضافة متابعة'),note].join('\n')))return
+ button.textContent=demo?'جارٍ الحفظ…':'جارٍ إرسال الطلب…'
+ try{await api('save',{id:d.id,before:d.stageId,stage,note,due,confirmed:true})}
+ finally{button.textContent=demo?'حفظ تجريبي':'إرسال للمراجعة'}
+ panel.close()
+ }else return
+ await start();toast(demo?'تم التعديل في المعاينة فقط':'الطلب في انتظار موافقة الإدارة');if(!demo)speak('طلب','queued')
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-act]')
+ if(!b||busy)return
+ busy=true;b.disabled=true
+ try{await click(b.dataset.act,b.dataset.v,b)}catch(err){toast(err.message)}finally{busy=false;b.disabled=false}
+})
+setInterval(async()=>{
+ if(user&&data&&!busy&&!panel.open&&!document.hidden&&page!=='team'){
+ const rev=revision
+ try{const result=await api('board');if(rev===revision&&user&&!panel.open&&!busy&&!document.activeElement.matches('input,select')){data=result;render()}}catch(e){toast(e.message)}
+ }
+},180000)
+setInterval(()=>{if(user?.admin&&page==='team'&&!document.hidden&&!busy&&!panel.open)members().catch(e=>toast(e.message))},30000)
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{})
+if(location.hash.includes('access_token'))history.replaceState(null,'','/')
+async function boot(){
+ if(location.hash.startsWith('#owner=')){
+ const grant=location.hash.slice(7)
+ history.replaceState(null,'','/')
+ await api('ownerLogin',{grant})
+ page='team'
+ await start()
+ if(user?.admin)await adminAction('password')
+ return
+ }
+ if(location.hash.startsWith('#desktop=')){
+ const grant=location.hash.slice(9)
+ history.replaceState(null,'','/')
+ const {session}=await api('desktop',{grant})
+ sessionStorage.setItem('desktop',session)
+ }
+ return start()
+}
+boot().catch(e=>{if(e.message.includes('Start-GDGOC.cmd')){sessionStorage.removeItem('desktop');return login(false,true)}login();if(location.origin==='http://127.0.0.1:4173'&&e.message.includes('إعدادات تسجيل')){login();$('#auth').remove();$('[data-act=signup]').remove();$('#info').innerHTML='<a href="http://127.0.0.1:4180/">افتحي تسجيل دخول الفريق وطلب العضوية</a>'}else if(e.message.includes('إعدادات تسجيل'))$('#info').textContent='الدخول الحقيقي يحتاج إعداد الحساب. تقدري تستكشفي النسخة التجريبية دلوقتي.';else if(e.message!=='سجلي الدخول')toast(e.message)})
+
+function responsible(type,item){
+ const a=data.assignments?.find(x=>x.target===type+':'+item.id)
+ return a?.name||(item.owner?'مسؤول HubSpot رقم '+item.owner:'غير معيّن')
+}
+function contactLabel(d){
+ if(!d.personIds)return esc(d.people.join('، ')||d.kind)
+ return d.personIds.map(id=>data.persons.find(p=>p.id===id)).filter(Boolean).map(p=>esc(p.name)+' · '+esc(responsible('contacts',p))).join('<br>')||esc(d.kind)
+}
+function directory(){
+ const hit=s=>normalize(s).includes(normalize(query))
+ const renderEntry=(type,item)=>{
+ const target=type+':'+item.id,owner=responsible(type,item)
+ const linked=scope().filter(d=>(type==='contacts'?d.personIds:d.ids)?.includes(item.id))
+ if((event&&!linked.length)||!hit([item.name,owner,...linked.map(d=>d.name)].join(' ')))return ''
+ return '<div class="memberRow"><div><strong>'+esc(item.name)+'</strong><small>المسؤول · '+esc(owner)+'</small></div>'+
+ (user.admin&&!demo?btn('assign','تعيين مسؤول',target,'soft'):'')+'</div>'+(linked.length?'<details><summary>الصفقات المرتبطة · '+linked.length+'</summary>'+linked.map(row).join('')+'</details>':'')
+ }
+ return [['companies','الشركات',data.orgs],['contacts','الأشخاص',data.persons||[]]].map(([type,title,entries])=>{
+ const html=entries.map(x=>renderEntry(type,x)).join('')
+ return html?'<section class="membersGroup"><h3>'+title+'</h3>'+html+'</section>':''
+ }).join('')
+}
+function reviewText(p){
+ const deal=data.deals.find(d=>d.id===p.id)
+ const pipe=data.pipes?.find(x=>x.id===p.pipeline)
+ const stage=(deal?.steps||pipe?.steps||[]).find(s=>s.id===p.stage)?.label||p.stage
+ return [({save:'تحديث صفقة',create:'إضافة صفقة',done:'إتمام مهمة',newEvent:'إضافة إيفنت للفريق'})[p.action],
+ p.id&&((deal?.name||'صفقة')+' #'+p.id),p.name,p.event||deal?.event,p.kind,deal?.people.join('، '),
+ p.company&&(data.orgs.find(c=>c.id===p.company)?.name||p.company),pipe?.name,
+ deal?.stage&&'المرحلة الحالية · '+deal.stage,stage&&'المرحلة المطلوبة · '+stage,p.task&&((deal?.tasks.find(t=>t.id===p.task)?.title||'مهمة')+' #'+p.task),
+ p.due&&'المتابعة · '+fmt(p.due),p.note,p.desc].filter(Boolean).join('\n')
+}
+async function inbox(){
+ const rows=await api('changes')
+ modal(user.admin?'مراجعة التعديلات':'طلباتي المعلقة',rows.map(r=>{
+ const pending=r.status==='pending',p=r.payload
+ return '<article class="review"><strong>'+esc(r.relay_members?.name)+' · '+esc(r.relay_members?.email)+'</strong><small>'+fmt(r.created_at)+'</small><p class="text">'+esc(reviewText(p))+'</p>'+
+ (pending&&user.admin?'<div class="bar">'+btn('acceptChange',p.action==='newEvent'?'تأكيد إضافة الإيفنت':'تأكيد وإرسال لـ HubSpot',r.id,'primary')+btn('denyChange','رفض',r.id,'soft')+'</div>':'<small>'+(pending?'في انتظار الإدارة':r.status==='sending'?'جاري الإرسال أو التحقق':'راجعي السجل يدويًا قبل إعادة الطلب')+'</small>')+'</article>'
+ }).join('')||'<p>مفيش تعديلات في انتظار المراجعة.</p>')
+}
+async function adminAction(a,v){
+ if(a==='inbox')return inbox()
+ if(a==='acceptChange'||a==='denyChange'){
+ const send=a==='acceptChange'
+ if(!confirm(send?'تنفيذ التعديل المعروض الآن؟':'رفض التعديل من غير تنفيذه؟'))return
+ await api('review',{id:v,confirmed:true,decision:send?'accept':'reject'})
+ const crm=panel.querySelector('[data-act=acceptChange][data-v="'+v+'"]')?.textContent.includes('HubSpot');panel.close();await start();toast(send?'تم تنفيذ التعديل':'تم رفض الطلب');if(send&&crm)speak('إرسال','sent');return
+ }
+ if(a==='assign'){
+ const rows=[user,...(await api('members')).filter(x=>x.status==='approved')]
+ const current=data.assignments?.find(x=>x.target===v)?.member
+ const item=(v.startsWith('contacts:')?data.persons:data.orgs).find(x=>x.id===v.split(':')[1])
+ modal('مسؤول التواصل · '+item.name,'<label>عضو الفريق<select id="memberChoice">'+opt('','بدون تعيين',current)+rows.map(m=>opt(m.id,m.name+' • '+m.email,current)).join('')+'</select></label><small>تعيين داخلي في الفريق. لا يغيّر مالك السجل في HubSpot.</small>'+btn('assignSave','تأكيد التعيين',v,'primary'))
+ return
+ }
+ if(a==='assignSave'){
+ await api('assign',{target:v,member:$('#memberChoice').value})
+ panel.close();await start();toast('تم تحديث مسؤول التواصل');return
+ }
+ if(a==='password'){
+ modal('تعيين كلمة مرور حساب GDG','<p>اختاري كلمة مرور للتطبيق فقط، مختلفة عن كلمة مرور Gmail.</p><p dir="ltr"><strong>'+esc(user.email)+'</strong></p><label>كلمة المرور الجديدة<input id="pw1" type="password" autocomplete="new-password"></label><label>تأكيد كلمة المرور<input id="pw2" type="password" autocomplete="new-password"></label><small>١٢ حرف على الأقل. احتفظي بيها للدخول بعد كده.</small>'+btn('changePassword','حفظ كلمة المرور','','primary'))
+ return
+ }
+ if(a==='changePassword'){
+ const password=$('#pw1').value
+ if(password.length<12||password!==$('#pw2').value)throw Error('راجعي الطول وتطابق كلمة المرور')
+ const result=await api('password',{password})
+ modal('تم تغيير كلمة المرور','<p>'+esc(result.verified?'تم اختبار تسجيل الدخول بكلمة المرور الجديدة بنجاح.':'تم الحفظ. سجلي الدخول بكلمة المرور الجديدة في المرة الجاية.')+'</p><p dir="ltr">'+esc(user.email)+'</p>'+btn('close','تمام','','primary'))
+ }
+}
+
