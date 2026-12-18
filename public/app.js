@@ -154,14 +154,28 @@ function eventForm(){
 function dealForm(){
  modal('إضافة ديل',`<label>اسم الصفقة<input id="newName" maxlength="160" placeholder="اسم الشركة أو عنوان الاتفاق"></label>
  <label>الإيفنت<input id="newEvent" maxlength="100" list="eventOptions" value="${esc(event)}" placeholder="اختاري أو اكتبي اسم جديد"></label><datalist id="eventOptions">${eventNames().map(n=>opt(n,n,event)).join('')}</datalist>
- <label>الشركة<select id="newOrg">${opt('','بدون شركة') }${data.orgs.map(c=>opt(c.id,c.name)).join('')}</select></label>
+ <label>شركة موجودة<select id="newOrg">${opt('','اختياري · اختاري من القائمة')}${data.orgs.map(c=>opt(c.id,c.name+' · #'+c.id)).join('')}</select></label>
+ <label>أو اكتبي اسم الشركة<input id="companyName" maxlength="160" placeholder="مثال — شركة النور" dir="auto"></label>
+ <small id="companyHint" role="status">لو الشركة جديدة هتتضاف بعد موافقة الإدارة.</small>
  <label>نوع التواصل<select id="newType"><option value="">غير محدد</option><option>Sponsor</option><option>Speaker</option><option>Company</option></select></label>
  <label>المسار<select id="newPipe">${data.pipes.map(p=>opt(p.id,p.name)).join('')}</select></label>
  <label>المرحلة<select id="newStage"></select></label>
  <label>تفاصيل اختيارية<textarea id="newDesc" maxlength="3000"></textarea></label>
  ${btn('storeDeal',demo?'إضافة تجريبية':'إرسال للمراجعة','','primary')}`)
+ const field=$('#companyName'),select=$('#newOrg'),hint=$('#companyHint')
+ field.oninput=()=>{
+ if(field.value.trim())select.value=''
+ const matches=companyMatches(field.value)
+ hint.textContent=!field.value.trim()?'اختاري شركة أو اكتبي اسمها.':matches.length>1?'فيه أكتر من شركة بنفس الاسم. اختاري من القائمة.':matches.length?'الشركة موجودة وهتترابط بالديل.':demo?'هتتضاف في التجربة فقط.':'هتتضاف شركة جديدة في HubSpot بعد موافقة الإدارة.'
+ }
+ select.onchange=()=>{if(select.value)field.value='';hint.textContent=select.value?'الديل هيتربط بالشركة المختارة.':'اختاري شركة أو اكتبي اسمها.'}
+ if(demo)hint.textContent='التجربة مش بتغيّر بيانات HubSpot.'
  const refresh=()=>{$('#newStage').innerHTML=data.pipes.find(p=>p.id===$('#newPipe').value)?.steps.map(s=>opt(s.id,s.label)).join('')||''}
  $('#newType').value=kind;$('#newPipe').onchange=refresh;refresh()
+}
+function companyMatches(name){
+ const key=s=>s.trim().replace(/\s+/g,' ').toLowerCase()
+ return data.orgs.filter(c=>key(c.name)===key(name))
 }
 function chatLog(){return chat.map(m=>'<div class="bubble '+m.role+'">'+(m.source?'<small>'+esc(m.source)+'</small>':'')+esc(m.text)+'</div>').join('')}
 function render(){
@@ -227,7 +241,7 @@ function modal(title,body){
 }
 function detail(id){
  const d=data.deals.find(x=>x.id===id)
- modal(d.name,`${badge(d)}${workLabel(d,true)}${user.admin&&!demo&&!user.local?btn('assign','تعيين مسؤول الصفقة','deals:'+id,'soft'):''}<p>${esc([d.event,d.kind,...d.people].join(' · '))}</p><p class="text">${esc(d.desc)}</p>${btn('add','تحديث الصفقة',id,'primary')}<h3>المتابعات</h3>${d.tasks.map(t=>'<p>'+esc(t.title)+' · '+fmt(t.at)+'</p>').join('')||'لا توجد مهام'}${workHistory(d)}<h3>سجل الملاحظات</h3>${d.logs.map(l=>'<article><small>'+fmt(l.at)+'</small><p class="text">'+esc(l.text)+'</p></article>').join('')||'لا توجد ملاحظات'}`)
+ modal(d.name,`${badge(d)}${workLabel(d,true)}${user.admin&&!demo&&!user.local?btn('assign','تعيين مسؤول الصفقة','deals:'+id,'soft'):''}<p>${esc([d.event,d.kind,...(d.companies||[]),...d.people].join(' · '))}</p><p class="text">${esc(d.desc)}</p>${btn('add','تحديث الصفقة',id,'primary')}<h3>المتابعات</h3>${d.tasks.map(t=>'<p>'+esc(t.title)+' · '+fmt(t.at)+'</p>').join('')||'لا توجد مهام'}${workHistory(d)}<h3>سجل الملاحظات</h3>${d.logs.map(l=>'<article><small>'+fmt(l.at)+'</small><p class="text">'+esc(l.text)+'</p></article>').join('')||'لا توجد ملاحظات'}`)
 }
 function editor(id='',ask=false){
  const ds=scope()
@@ -421,7 +435,9 @@ async function click(a,v,button){
  name=eventNames().find(x=>normalize(x)===normalize(name))||name
  if(a==='storeEvent'&&!eventNames().includes(name))await api('newEvent',{name,confirmed:true})
  if(a==='storeDeal'){
- const record={name:$('#newName').value.trim(),event:name,company:$('#newOrg').value,kind:$('#newType').value,stage:$('#newStage').value,pipeline:$('#newPipe').value,desc:$('#newDesc').value.trim()}
+ const typed=$('#companyName').value.trim().replace(/\s+/g,' '),matches=typed?companyMatches(typed):[]
+ if(matches.length>1)throw Error('فيه أكتر من شركة بنفس الاسم. اختاري الشركة من القائمة.')
+ const record={name:$('#newName').value.trim(),event:name,company:matches[0]?.id||$('#newOrg').value,companyName:matches.length?'':typed,kind:$('#newType').value,stage:$('#newStage').value,pipeline:$('#newPipe').value,desc:$('#newDesc').value.trim()}
  if(!record.name||!record.stage)throw Error('أكملي اسم الصفقة والمرحلة')
  if(data.deals.some(d=>normalize(d.name)===normalize(record.name)&&d.event===name))throw Error('فيه صفقة بنفس الاسم في الإيفنت ده')
  await api('create',{...record,confirmed:true})
@@ -549,7 +565,7 @@ function reviewText(p,past=false){
  const stage=(deal?.steps||pipe?.steps||[]).find(s=>s.id===p.stage)?.label||p.stage
  return [({save:'تحديث صفقة',create:'إضافة صفقة',done:'إتمام مهمة',newEvent:'إضافة إيفنت للفريق'})[p.action],
  p.id&&((deal?.name||'صفقة')+' #'+p.id),p.name,p.event||deal?.event,p.kind,deal?.people.join('، '),
- p.company&&(data.orgs.find(c=>c.id===p.company)?.name||p.company),pipe?.name,
+ p.company&&('الشركة · '+(data.orgs.find(c=>c.id===p.company)?.name||p.company)+' #'+p.company),p.companyName&&('الشركة · '+p.companyName+(past?'':' (هتتضاف لو مش موجودة)')),pipe?.name,
  past?(p.before&&'المرحلة وقت الطلب · '+(deal?.steps.find(x=>x.id===p.before)?.label||p.before)):deal?.stage&&'المرحلة الحالية · '+deal.stage,stage&&'المرحلة المطلوبة · '+stage,p.task&&((deal?.tasks.find(t=>t.id===p.task)?.title||p.taskTitle||'مهمة')+' #'+p.task),
  p.due&&'المتابعة · '+fmt(p.due),p.note,p.desc].filter(Boolean).join('\n')
 }

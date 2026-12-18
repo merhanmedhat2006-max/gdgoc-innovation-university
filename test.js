@@ -212,6 +212,39 @@ test('create a new deal in selected event with company and stage',async()=>{
  assert.equal(writes[0].properties.dealstage,'new')
  }finally{global.fetch=old}
 })
+test('manual company waits for review and is linked once, without duplicate names',async()=>{
+ const previous=global.fetch,posts=[]
+ const id='12345678-1111-4222-8888-111111111111'
+ const input={action:'create',confirmed:true,name:'Project',event:'Spring',pipeline:'default',stage:'new',companyName:'  شركة النور  '}
+ let row,companies=[]
+ const db=async(table,q,o)=>{
+ if(table==='relay_members')return [{status:'approved'}]
+ if(o.method==='POST'){row={...o.body,author:'u',status:'pending'};return}
+ Object.assign(row,o.body);return [row]
+ }
+ global.fetch=async(url,o)=>{
+ if(url.includes('/pipelines/'))return Response.json({stages:[{id:'new'}]})
+ if(o.method==='GET')return Response.json({results:companies})
+ posts.push(JSON.parse(o.body))
+ return Response.json({id:url.endsWith('/companies')?'77':'99'})
+ }
+ try{
+ await assert.rejects(workflow({...input,company:'9'},{db,admin:false}))
+ await workflow(input,{db,admin:false})
+ assert.equal(row.payload.companyName,'شركة النور')
+ assert.equal(posts.length,0)
+ await workflow({action:'review',decision:'accept',confirmed:true,id},{db,admin:true})
+ assert.equal(posts[0].properties.name,'شركة النور')
+ assert.equal(posts[1].associations[0].to.id,'77')
+ assert.equal(row.result_id,'99')
+ companies=[{id:'88',properties:{name:'شركة   النور'}}]
+ await createDeal(input)
+ assert.equal(posts[2].associations[0].to.id,'88')
+ companies.push({id:'89',properties:{name:'شركة النور'}})
+ await assert.rejects(createDeal(input),{status:409})
+ assert.equal(posts.length,3)
+ }finally{global.fetch=previous}
+})
 test('pending member cannot create deals or events',async()=>{
  for(const action of ['create','newEvent'])assert.equal(await request(action,'pending'),403)
 })
@@ -336,4 +369,3 @@ test('Egyptian negations never move a deal and dialect times work',()=>{
  assert.equal(r.id,'2')
  assert.equal(r.due,'2026-12-19T15:00')
 })
-

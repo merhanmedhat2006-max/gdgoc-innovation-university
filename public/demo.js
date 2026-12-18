@@ -15,7 +15,9 @@ export function preview(action,b){
  case 'board':return {orgs,deals,events,pipes}
  case 'newEvent':events.push(b.name);return {name:b.name}
  case 'create':{
- const id=crypto.randomUUID(),org=orgs.find(c=>c.id===b.company)
+ const id=crypto.randomUUID()
+ let org=orgs.find(c=>c.id===b.company)
+ if(!org&&b.companyName){org={id:crypto.randomUUID(),name:b.companyName};orgs.push(org)}
  deals.unshift({id,name:b.name,event:b.event,kind:b.kind||'أخرى',desc:b.desc,steps,stage:steps.find(s=>s.id===b.stage).label,stageId:b.stage,people:[],ids:org?[org.id]:[],companies:org?[org.name]:[],logs:[],tasks:[]})
  return {id}
  }
