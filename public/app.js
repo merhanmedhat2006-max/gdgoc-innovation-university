@@ -313,6 +313,8 @@ async function click(a,v,button){
  const voiceBank=await (await fetch('/voice.json')).json()
  const sample=new Blob([Uint8Array.from(atob(voiceBank.test),c=>c.charCodeAt(0))],{type:'audio/mpeg'})
  const transcript=await transcribe(sample)
+ if($('#text'))$('#text').value=transcript
+ button.textContent='تجربة تصنيف Qwen…'
  const guess=await infer('qwen','اتصلت بنور')
  if($('#text'))$('#text').value=transcript
  toast('Whisper فرّغ التسجيل. تصنيف Qwen لجملة «اتصلت بنور» هو '+({contacted:'تم التواصل',proposal:'إرسال عرض',none:'غير محدد'})[guess])

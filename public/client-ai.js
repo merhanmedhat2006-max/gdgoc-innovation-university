@@ -23,7 +23,7 @@ function boot(){
   if(pending.has(m.id)){
    const {resolve,reject,timer}=pending.get(m.id)
    clearTimeout(timer);pending.delete(m.id)
-   if(m.error)reject(Error('الموديل مش متاح على الجهاز ده. جربي الكتابة.'))
+   if(m.error){console.warn(m.error);reject(Error('تعذّر تشغيل '+kind+' على الجهاز. الكتابة متاحة.'))}
    else resolve(m.result)
   }
  }

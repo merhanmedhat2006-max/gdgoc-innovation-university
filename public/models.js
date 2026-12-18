@@ -70,6 +70,6 @@ let queue=Promise.resolve()
 self.onmessage=({data:{kind,value,id}})=>{
  queue=queue.then(async()=>{
  try{postMessage({id,result:await run(kind,value)})}
- catch(e){postMessage({id,error:e.message})}
+ catch(e){postMessage({id,error:kind+': '+String(e.message||e).slice(0,450)})}
  })
 }
