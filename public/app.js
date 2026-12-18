@@ -1,3 +1,4 @@
+import {contactFields} from './contact.js'
 import {actions,states,leadWork} from './work.js'
 import {readKey} from './key-format.js'
 import {today,group,questions,cairoTime,normalize} from './core.js'
@@ -157,6 +158,14 @@ function dealForm(){
  <label>شركة موجودة<select id="newOrg">${opt('','اختياري · اختاري من القائمة')}${data.orgs.map(c=>opt(c.id,c.name+' · #'+c.id)).join('')}</select></label>
  <label>أو اكتبي اسم الشركة<input id="companyName" maxlength="160" placeholder="مثال — شركة النور" dir="auto"></label>
  <small id="companyHint" role="status">لو الشركة جديدة هتتضاف بعد موافقة الإدارة.</small>
+ <fieldset style="border:1px solid #d7dfe9;border-radius:14px;margin:16px 0;padding:12px">
+ <legend>بيانات شخص التواصل · اختياري</legend>
+ <label>اسم الشخص<input id="contactName" maxlength="160" dir="auto" autocomplete="off" placeholder="الاسم بالكامل"></label>
+ <label>رقم التليفون<input id="contactPhone" type="tel" dir="ltr" maxlength="40" autocomplete="off" placeholder="رقم محلي أو دولي"></label>
+ <label>البريد الإلكتروني<input id="contactEmail" type="email" dir="ltr" maxlength="254" autocomplete="off" placeholder="name@example.com"></label>
+ <label>لينكدإن<input id="contactLinkedin" inputmode="url" dir="ltr" maxlength="1400" autocomplete="off" placeholder="linkedin.com/in/username"></label>
+ <small>كل الخانات اختيارية. اكتبي المتاح أو سيبيها كلها فاضية. لو كتبتي رقم أو لينكدإن بس، الشخص الجديد هيتسجل مؤقتًا باسم «بدون اسم».</small>
+ </fieldset>
  <label>نوع التواصل<select id="newType"><option value="">غير محدد</option><option>Sponsor</option><option>Speaker</option><option>Company</option></select></label>
  <label>المسار<select id="newPipe">${data.pipes.map(p=>opt(p.id,p.name)).join('')}</select></label>
  <label>المرحلة<select id="newStage"></select></label>
@@ -439,6 +448,9 @@ async function click(a,v,button){
  if(matches.length>1)throw Error('فيه أكتر من شركة بنفس الاسم. اختاري الشركة من القائمة.')
  const record={name:$('#newName').value.trim(),event:name,company:matches[0]?.id||$('#newOrg').value,companyName:matches.length?'':typed,kind:$('#newType').value,stage:$('#newStage').value,pipeline:$('#newPipe').value,desc:$('#newDesc').value.trim()}
  if(!record.name||!record.stage)throw Error('أكملي اسم الصفقة والمرحلة')
+ const contact=contactFields({contactName:$('#contactName').value,contactPhone:$('#contactPhone').value,contactEmail:$('#contactEmail').value,contactLinkedin:$('#contactLinkedin').value})
+ Object.assign(record,contact)
+ if(Object.values(contact).some(Boolean)&&!record.company&&!record.companyName&&!confirm('مفيش شركة محددة. نربط الشخص بالديل بس؟'))return
  if(data.deals.some(d=>normalize(d.name)===normalize(record.name)&&d.event===name))throw Error('فيه صفقة بنفس الاسم في الإيفنت ده')
  await api('create',{...record,confirmed:true})
  }
@@ -567,6 +579,9 @@ function reviewText(p,past=false){
  p.id&&((deal?.name||'صفقة')+' #'+p.id),p.name,p.event||deal?.event,p.kind,deal?.people.join('، '),
  p.company&&('الشركة · '+(data.orgs.find(c=>c.id===p.company)?.name||p.company)+' #'+p.company),p.companyName&&('الشركة · '+p.companyName+(past?'':' (هتتضاف لو مش موجودة)')),pipe?.name,
  past?(p.before&&'المرحلة وقت الطلب · '+(deal?.steps.find(x=>x.id===p.before)?.label||p.before)):deal?.stage&&'المرحلة الحالية · '+deal.stage,stage&&'المرحلة المطلوبة · '+stage,p.task&&((deal?.tasks.find(t=>t.id===p.task)?.title||p.taskTitle||'مهمة')+' #'+p.task),
+ p.contactName&&'شخص التواصل · '+p.contactName,p.contactPhone&&'التليفون · '+p.contactPhone,p.contactEmail&&'الإيميل · '+p.contactEmail,
+ p.contactLinkedin&&'لينكدإن · '+p.contactLinkedin,
+ !past&&(p.contactName||p.contactEmail||p.contactPhone||p.contactLinkedin)&&'بعد الموافقة هنربط الشخص بالديل'+(p.company||p.companyName?' والشركة':' فقط')+' ونكمّل البيانات الناقصة لو موجود.',
  p.due&&'المتابعة · '+fmt(p.due),p.note,p.desc].filter(Boolean).join('\n')
 }
 function adminEvent(e){

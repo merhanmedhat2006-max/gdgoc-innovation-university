@@ -245,6 +245,85 @@ test('manual company waits for review and is linked once, without duplicate name
  assert.equal(posts.length,3)
  }finally{global.fetch=previous}
 })
+test('contact details stay pending until approval and link to the company and deal',async()=>{
+ const old=global.fetch,calls=[]
+ const req={action:'create',confirmed:true,name:'Demo',event:'Test',pipeline:'default',stage:'new',companyName:'Sample',contactName:'سلمى علي حسن',contactEmail:'Demo@example.org',contactPhone:'٠١٠٠٠٠٠٠٠٠٠'}
+ let row,contacts=[]
+ const db=async(table,path,options)=>{
+ if(table==='relay_members')return [{status:'approved'}]
+ if(options.method==='POST'){row={...options.body,author:'a',status:'pending'};return}
+ Object.assign(row,options.body);return [row]
+ }
+ global.fetch=async(url,o)=>{
+ const path=url.split('/crm/')[1].split('?')[0]
+ calls.push({path,method:o.method,body:o.body&&JSON.parse(o.body)})
+ if(o.method==='GET'){
+ if(path.includes('pipelines'))return Response.json({stages:[{id:'new'}]})
+ if(path.endsWith('contacts'))return Response.json({results:contacts})
+ return Response.json({results:[],id:'22'})
+ }
+ if(o.method==='PUT')return new Response(null,{status:204})
+ return Response.json({id:path.endsWith('companies')?'22':path.endsWith('contacts')?'33':'44'})
+ }
+ try{
+ for(const bad of [{contactPhone:'abc'},{contactEmail:'invalid'}])await assert.rejects(workflow({...req,...bad},{db,admin:false}),{status:400})
+ await workflow(req,{db,admin:false})
+ assert.equal(row.payload.contactEmail,'demo@example.org')
+ assert.equal(row.payload.contactPhone,'01000000000')
+ assert.equal(calls.length,0)
+ const review={action:'review',confirmed:true,decision:'accept',id:'12345678-1111-4222-8888-111111111111'}
+ await assert.rejects(workflow(review,{db,admin:false}),{status:403})
+ assert.equal(calls.length,0)
+ await workflow(review,{db,admin:true})
+ assert.equal(row.status,'sent')
+ assert.deepEqual(calls.at(-3).body.properties,{firstname:'سلمى',lastname:'علي حسن',email:'demo@example.org',phone:'01000000000'})
+ assert.equal(calls.at(-2).path,'v4/objects/contacts/33/associations/default/companies/22')
+ assert.equal(calls.at(-2).method,'PUT')
+ assert.deepEqual(calls.at(-1).body.associations.map(a=>[a.to.id,a.types[0].associationTypeId]),[['22',5],['33',3]])
+ const existing={...req,company:'22',companyName:''}
+ contacts=[{id:'88',properties:{email:'demo@example.org',firstname:'سلمى',lastname:'علي حسن'}}]
+ calls.length=0
+ await createDeal(existing)
+ assert.equal(calls.at(-3).method,'PATCH')
+ assert.deepEqual(calls.at(-3).body.properties,{phone:'01000000000'})
+ assert.equal(calls.at(-1).body.associations[1].to.id,'88')
+ contacts.push({id:'99',properties:{phone:'+20 1000000000'}})
+ calls.length=0
+ await assert.rejects(createDeal(req),{status:409})
+ assert.ok(calls.every(c=>c.method==='GET'))
+ }finally{global.fetch=old}
+})
+test('optional contact fields work alone, with overseas phones and tracked LinkedIn links',async()=>{
+ const old=global.fetch,posts=[]
+ const deal={name:'Test',event:'Event',stage:'new',pipeline:'default'}
+ let contacts=[]
+ global.fetch=async(url,o)=>{
+ if(o.method==='GET')return Response.json(url.includes('pipelines')?{stages:[{id:'new'}]}:{results:contacts})
+ posts.push(JSON.parse(o.body))
+ return Response.json({id:'55'})
+ }
+ try{
+ await createDeal(deal)
+ assert.equal(posts.length,1)
+ assert.equal(posts[0].associations,undefined)
+ for(const [key,value,field,expected] of [
+ ['contactName','نور','firstname','نور'],
+ ['contactEmail','demo@example.org','email','demo@example.org'],
+ ['contactPhone','+44 20 7946 0000','phone','+44 20 7946 0000'],
+ ['contactPhone','0234567890','phone','0234567890'],
+ ['contactLinkedin','linkedin.com/in/example-test/?trk=abc','hs_linkedin_url','https://www.linkedin.com/in/example-test']
+ ]){
+ await createDeal({...deal,[key]:value})
+ assert.equal(posts.at(-2).properties[field],expected)
+ assert.equal(posts.at(-1).associations[0].to.id,'55')
+ }
+ contacts=[{id:'99',properties:{firstname:'بدون اسم',hs_linkedin_url:'https://linkedin.com/in/example-test/'}}]
+ await createDeal({...deal,contactLinkedin:'www.linkedin.com/in/example-test',contactName:'نور'})
+ assert.deepEqual(posts.at(-2).properties,{firstname:'نور'})
+ assert.equal(posts.at(-1).associations[0].to.id,'99')
+ await assert.rejects(createDeal({...deal,contactLinkedin:'https://linkedin.com.example.org/in/demo'}),{status:400})
+ }finally{global.fetch=old}
+})
 test('pending member cannot create deals or events',async()=>{
  for(const action of ['create','newEvent'])assert.equal(await request(action,'pending'),403)
 })
