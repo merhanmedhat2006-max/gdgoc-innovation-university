@@ -324,6 +324,47 @@ test('optional contact fields work alone, with overseas phones and tracked Linke
  await assert.rejects(createDeal({...deal,contactLinkedin:'https://linkedin.com.example.org/in/demo'}),{status:400})
  }finally{global.fetch=old}
 })
+test('missing company scope still saves the deal and contact, then links both without recreating either',async()=>{
+ const original=global.fetch,requests=[]
+ const id='12345678-1111-4222-8888-111111111111'
+ const payload={name:'Sample',event:'Opening',action:'create',stage:'new',pipeline:'default',companyName:'Sample Inc',contactEmail:'demo@example.org'}
+ const row={id,status:'pending',author:'m',payload}
+ let allowed=false
+ const db=async(table,q,o={})=>{
+ if(table==='relay_members')return [{status:'approved'}]
+ if(!q.includes('status=eq.'+row.status))return []
+ if(o.method==='PATCH')Object.assign(row,o.body)
+ return [structuredClone(row)]
+ }
+ global.fetch=async(url,o)=>{
+ const path=url.split('/crm/')[1].split('?')[0]
+ requests.push(o.method+' '+path)
+ if(path.includes('/pipelines/'))return Response.json({stages:[{id:'new'}]})
+ if(o.method==='GET'){
+ if(path.endsWith('deals/44'))return Response.json({properties:{dealname:'Sample',event_name:'Opening'},associations:{contacts:{results:[{id:'33'}]}}})
+ if(path.endsWith('contacts/33'))return Response.json({properties:{email:'demo@example.org'}})
+ return Response.json({results:[]})
+ }
+ if(o.method==='PUT')return new Response(null,{status:204})
+ if(path.endsWith('companies')&&!allowed)return Response.json({category:'MISSING_SCOPES'},{status:403})
+ return Response.json({id:path.endsWith('companies')?'22':path.endsWith('contacts')?'33':'44'})
+ }
+ const sync={action:'syncCompanies'}
+ try{
+ await assert.rejects(workflow(sync,{db,admin:false}),{status:403})
+ assert.equal((await workflow({action:'review',id,confirmed:true,decision:'accept'},{db,admin:true})).companyPending,true)
+ assert.equal(row.status,'company_pending')
+ assert.equal(row.result_id,'44')
+ assert.equal((await workflow(sync,{db,admin:true})).linked,false)
+ allowed=true
+ assert.equal((await workflow(sync,{db,admin:true})).linked,true)
+ assert.equal(row.status,'sent')
+ assert.deepEqual(await workflow(sync,{db,admin:true}),{})
+ for(const type of ['contacts','deals'])assert.equal(requests.filter(x=>x==='POST v3/objects/'+type).length,1)
+ assert.ok(requests.includes('PUT v4/objects/deals/44/associations/default/companies/22'))
+ assert.ok(requests.includes('PUT v4/objects/contacts/33/associations/default/companies/22'))
+ }finally{global.fetch=original}
+})
 test('pending member cannot create deals or events',async()=>{
  for(const action of ['create','newEvent'])assert.equal(await request(action,'pending'),403)
 })

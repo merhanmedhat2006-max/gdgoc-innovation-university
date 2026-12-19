@@ -71,9 +71,14 @@ export default async function handler(req,res){
  }
  if(a==='board'){
  const [crm,events,assignments,credits]=await Promise.all([board(),db('relay_events','?select=name&order=name'),db('rpc/relay_responsible','',{method:'POST',body:{}}),readRows(db,'relay_activity','?change_id=not.is.null&select=actor,actor_name,at,action,target,subject&order=at.desc,id.desc')])
- return res.json({...crm,events:events.map(e=>e.name),assignments,credits})
+ const waiting=await db('relay_changes','?status=eq.company_pending&select=result_id,payload,author_name,reviewed_at')
+ for(const w of waiting){
+ const d=crm.deals.find(x=>x.id===w.result_id)
+ if(d){d.pendingCompany=w.payload.companyName;credits.push({target:'deals:'+d.id,action:'create',actor_name:w.author_name,at:w.reviewed_at})}
  }
- if(['newEvent','create','edit','archive','done','save','changes','activity','review','assign'].includes(a))return res.json(await workflow(b,{admin,db}))
+ return res.json({...crm,events:events.map(e=>e.name),assignments,credits,waiting:waiting.length})
+ }
+ if(['newEvent','create','edit','archive','done','save','changes','activity','review','assign','syncCompanies'].includes(a))return res.json(await workflow(b,{admin,db}))
  if(['ask','parse','audio','speak','checkKey'].includes(a)){
  const owners=a==='ask'?await db('rpc/relay_responsible','',{method:'POST',body:{}}):[]
  const keys=b.personal||a==='checkKey'?undefined:await teamKeys(db)

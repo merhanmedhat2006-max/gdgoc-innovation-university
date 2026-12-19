@@ -138,7 +138,7 @@ async function start(){
  if(user.status!=='approved'){root.innerHTML=`<article class="wait">${brand}<h2>${user.status==='pending'?'طلبك في انتظار موافقة الإدارة':'الحساب غير متاح'}</h2>${btn('sync','تحقق من الحالة')}${btn('logout','خروج')}</article>`;return}
  root.innerHTML='<article class="wait">بنحمّل بيانات الفريق…</article>'
  try{data=await api('board')}catch(e){if(!user||revision!==rev)return;data={deals:[],orgs:[],error:e.message}}
- if(rev===revision&&user)render()
+ if(rev===revision&&user){render();if(data.waiting&&user.admin)void syncCompanies()}
 }
 const groups={all:'كل الصفقات',new:'لسه ما كلمناهمش',contacted:'تم التواصل',closed:'مغلقة',unknown:'تحتاج مراجعة',due:'متابعة مستحقة'}
 const pages={home:'نظرة عامة',org:'دليل التواصل',pipe:'مسار الصفقات',tasks:'المتابعات',team:'إدارة الفريق'}
@@ -208,6 +208,7 @@ function workLabel(d,full=false){
  const {owners,added,last,direct}=leadWork(d,data)
  const by=owners.length?owners.join('، '):'غير معيّن'
  return '<small class="leadOwner">'+(owners.length&&!direct?'مسؤول التواصل':'مسؤول الصفقة')+' · '+esc(by)+'</small>'+
+ (d.pendingCompany?'<small>مستني ربط الشركة · '+esc(d.pendingCompany)+'</small>':'')+
  (added?'<small>أضافها · '+esc(added)+'</small>':'')+
  (last?'<small>'+(last.action==='done'?'آخر إتمام مهمة':'آخر تحديث')+' · '+esc(last.actor_name||'غير مسجّل')+(full?' · '+fmt(last.at):'')+'</small>':'')
 }
@@ -424,7 +425,7 @@ function teamKeyControls(){
 }
 async function click(a,v,button){
  if(['editForm','archiveForm','edit','archive'].includes(a))return manageDeal(a,v)
- if(['password','changePassword','inbox','acceptChange','denyChange','assign','assignSave'].includes(a))return adminAction(a,v)
+ if(['password','changePassword','inbox','acceptChange','retryCreate','denyChange','assign','assignSave'].includes(a))return adminAction(a,v)
  if(a==='activity'||a==='memberWork')return activity(v)
  if(a==='aiSettings'&&canUseKey()){
  await refreshAI()
@@ -561,6 +562,21 @@ document.addEventListener('click',async e=>{
  busy=true;b.disabled=true
  try{await click(b.dataset.act,b.dataset.v,b)}catch(err){toast(err.message)}finally{busy=false;b.disabled=false}
 })
+let linking=false,nextLink=0,afterCompany=''
+async function syncCompanies(){
+ if(!user?.admin||demo||user.local||linking||!data?.waiting||Date.now()<nextLink)return
+ const rev=revision
+ linking=true;nextLink=Date.now()+60000
+ try{
+ const result=await api('syncCompanies',{after:afterCompany})
+ afterCompany=result.after||''
+ if(result.linked&&rev===revision&&user?.admin){
+ const fresh=await api('board')
+ if(rev===revision&&user?.admin&&!panel.open&&!busy){data=fresh;render();toast('تم ربط الشركة في HubSpot')}
+ }
+ }catch(e){if(rev===revision&&user)toast(e.message)}finally{linking=false}
+}
+setInterval(()=>{if(!document.hidden&&!panel.open&&!busy)void syncCompanies()},65000)
 setInterval(async()=>{
  if(user&&data&&!busy&&!panel.open&&!document.hidden&&page!=='team'){
  const rev=revision
@@ -674,19 +690,29 @@ async function inbox(){
  modal(user.admin?'مراجعة التعديلات':'طلباتي المعلقة',rows.map(r=>{
  const pending=r.status==='pending',p=r.payload
  return '<article class="review"><strong>بعت الطلب · '+esc(r.author_name||r.relay_members?.name)+' · '+esc(r.relay_members?.email)+'</strong><small>'+fmt(r.created_at)+'</small><p class="text">'+esc(reviewText(p))+'</p>'+
- (pending&&user.admin?'<div class="bar">'+btn('acceptChange',p.action==='archive'?'تأكيد الحذف من HubSpot':p.action==='newEvent'?'تأكيد إضافة الإيفنت':'تأكيد وإرسال لـ HubSpot',r.id,p.action==='archive'?'danger':'primary')+btn('denyChange','رفض',r.id,'soft')+'</div>':'<small>'+(pending?'في انتظار الإدارة':r.status==='sending'?'جاري الإرسال أو التحقق':'راجعي السجل يدويًا قبل إعادة الطلب')+'</small>')+'</article>'
+ (r.status==='company_pending'?'<small>الديل اتضاف في HubSpot. ربط الشركة لسه مستني صلاحية إنشاء الشركات أو ظهور الشركة بنفس الاسم. المحاولة تلقائية مع فتح داش الإدارة.</small>':
+ r.status==='check'&&p.action==='create'&&!r.result_id&&user.admin?'<small>اتأكدي إن الديل مش موجود في HubSpot قبل إعادة المحاولة. لو صلاحية إنشاء الشركات ناقصة، الربط هيكمل لاحقًا.</small>'+btn('retryCreate','إعادة محاولة الإضافة',r.id,'soft'):
+ (pending&&user.admin?'<div class="bar">'+btn('acceptChange',p.action==='archive'?'تأكيد الحذف من HubSpot':p.action==='newEvent'?'تأكيد إضافة الإيفنت':'تأكيد وإرسال لـ HubSpot',r.id,p.action==='archive'?'danger':'primary')+btn('denyChange','رفض',r.id,'soft')+'</div>':'<small>'+(pending?'في انتظار الإدارة':r.status==='sending'?'جاري الإرسال أو التحقق':'راجعي السجل يدويًا قبل إعادة الطلب')+'</small>'))+'</article>'
  }).join('')||'<p>مفيش تعديلات في انتظار المراجعة.</p>')
 }
 async function adminAction(a,v){
  if(a==='inbox')return inbox()
- if(a==='acceptChange'||a==='denyChange'){
- const send=a==='acceptChange'
+ if(a==='acceptChange'||a==='retryCreate'||a==='denyChange'){
+ const retry=a==='retryCreate',send=a!=='denyChange'
  const p=reviewItems.get(v)
  if(!p)throw Error('افتحي قائمة الطلبات من جديد')
  const specific=['edit','archive'].includes(p.action)
- if(!confirm(send?(specific?reviewText(p)+'\n':'')+(p.action==='archive'?'تأكيد نقل الصفقة دي لسلة المحذوفات؟':'تنفيذ التعديل المعروض الآن؟'):'رفض التعديل من غير تنفيذه؟'))return
- await api('review',{id:v,confirmed:true,decision:send?'accept':'reject',confirmDeal:send&&specific?p.action+':'+p.id:undefined})
- const crm=panel.querySelector('[data-act=acceptChange][data-v="'+v+'"]')?.textContent.includes('HubSpot');panel.close();await start();toast(send?'تم تنفيذ التعديل':'تم رفض الطلب');if(send&&crm)speak('إرسال','sent');return
+ if(!confirm(retry?'إعادة إضافة '+p.name+' بعد التأكد من عدم التكرار؟':send?(specific?reviewText(p)+'\n':'')+(p.action==='archive'?'تأكيد نقل الصفقة دي لسلة المحذوفات؟':'تنفيذ التعديل المعروض الآن؟'):'رفض التعديل من غير تنفيذه؟'))return
+ let result
+ try{result=await api('review',{id:v,confirmed:true,decision:retry?'retry':send?'accept':'reject',confirmDeal:send&&specific?p.action+':'+p.id:undefined})}
+ catch(e){if(user&&panel.open)await inbox();throw e}
+ panel.close()
+ if(result.id){page='home';filter='all';kind='';event='';query='';chat=[]}
+ await start()
+ if(result.id&&!data?.deals?.some(d=>d.id===result.id))return toast('HubSpot أكّد الإضافة برقم '+result.id+'، حدّثي الداش بعد لحظات.')
+ toast(result.companyPending?'اتضاف الديل. مستني ربط الشركة تلقائيًا.':send?'تم تنفيذ التعديل':'تم رفض الطلب')
+ if(send&&p.action!=='newEvent'&&!result.companyPending)speak('إرسال','sent')
+ return
  }
  if(a==='assign'){
  const rows=[user,...(await api('members')).filter(x=>x.status==='approved')]

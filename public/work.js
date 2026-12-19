@@ -1,5 +1,5 @@
 export const actions={create:'إضافة صفقة',save:'تحديث صفقة',done:'إتمام مهمة',newEvent:'إضافة إيفنت',edit:'تعديل بيانات صفقة',archive:'حذف صفقة'}
-export const states={pending:'مستني الموافقة',sending:'جاري التنفيذ',sent:'اتنفّذ',rejected:'مرفوض',check:'محتاج مراجعة'}
+export const states={pending:'مستني الموافقة',sending:'جاري التنفيذ',sent:'اتنفّذ',rejected:'مرفوض',check:'محتاج مراجعة',company_pending:'الديل اتضاف · مستني ربط الشركة'}
 export function leadWork(d,data){
  const target='deals:'+d.id
  const rows=data.assignments||[]
