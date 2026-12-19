@@ -365,6 +365,24 @@ test('missing company scope still saves the deal and contact, then links both wi
  assert.ok(requests.includes('PUT v4/objects/contacts/33/associations/default/companies/22'))
  }finally{global.fetch=original}
 })
+test('match an unnamed HubSpot company by both typed name and contact domain',async()=>{
+ const original=global.fetch,links=[]
+ global.fetch=async(url,o)=>{
+ if(url.includes('/pipelines/'))return Response.json({stages:[{id:'new'}]})
+ if(o.method==='GET')return Response.json({results:url.includes('/companies')?[{id:'22',properties:{name:null,domain:'sample.org'}}]:[]})
+ if(o.method==='PUT'){links.push(url);return new Response(null,{status:204})}
+ if(url.endsWith('/deals')){
+ assert.equal(JSON.parse(o.body).associations[0].to.id,'22')
+ return Response.json({id:'44'})
+ }
+ assert.ok(url.endsWith('/contacts'))
+ return Response.json({id:'33'})
+ }
+ try{
+ await createDeal({name:'Demo',event:'Opening',stage:'new',pipeline:'default',companyName:'Sample',contactEmail:'demo@sample.org'})
+ assert.ok(links.some(url=>url.endsWith('/contacts/33/associations/default/companies/22')))
+ }finally{global.fetch=original}
+})
 test('pending member cannot create deals or events',async()=>{
  for(const action of ['create','newEvent'])assert.equal(await request(action,'pending'),403)
 })
